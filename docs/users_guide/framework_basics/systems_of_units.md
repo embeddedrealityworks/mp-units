@@ -300,7 +300,7 @@ demonstrates automatic prefix selection for displaying voltage values that decay
 ```cpp
 // snippet-after: example/capacitor_time_curve.cpp
 for (auto tt = 0 * ms; tt <= 50 * ms; ++tt) {
-  const QuantityOf<isq::voltage> auto Vt = V0 * exp(-tt / (RR * CC));
+  const QuantityOf<isq::voltage> auto Vt = V0 * std::exp((-tt / (RR * CC)).numerical_value_in(one));
   std::cout << "- at " << tt << " voltage is ";
   si::invoke_with_prefixed([](auto q) { std::cout << q; }, Vt, V);
   std::cout << "\n";
@@ -470,6 +470,16 @@ we are dealing with a common unit of such an equation:
 using namespace mp_units::yard_pound::unit_symbols;
 quantity q1 = 1 * km + 1 * mi;     // quantity<common_unit<yard_pound::mile, si::kilo_<si::metre>>{}, int>
 quantity q2 = 1. * rad + 1. * deg; // quantity<common_unit<si::degree, si::radian>{}, double>
+```
+
+The units of a common unit may measure quantities of different kinds, as long as one of
+them measures the other's quantity too. `one` measures an angle, so the common unit of
+`deg` and `percent` measures an _angular measure_, and two angles in those units add. A
+plain number and a plain angle are still of different kinds and don't:
+
+```cpp
+quantity angle = isq::angular_measure(1. * deg) + isq::angular_measure(1. * percent);  // OK
+// auto sum = 1. * deg + 1. * percent;  // ❌ a number and an angle are of different kinds
 ```
 
 !!! note

@@ -28,6 +28,7 @@
 #include <mp-units/bits/unsatisfied.h>
 #include <mp-units/compat_macros.h>
 #include <mp-units/ext/type_name.h>
+#include <mp-units/framework/point_origin_concepts.h>
 #include <mp-units/framework/quantity_spec_concepts.h>
 #include <mp-units/framework/symbolic_expression.h>
 #include <mp-units/framework/unit_magnitude.h>
@@ -51,8 +52,85 @@ concept QuantitySpecIsAKind =
   unsatisfied<"A unit is defined for a quantity kind, so it takes 'kind_of<{}>' rather than the quantity itself">(
     type_name(V));
 
+}  // namespace detail
+
+/**
+ * Writes a unit's symbol directly after the number, with no space between them
+ *
+ * The SI separates a number from a unit symbol with a space, and makes an exception only for
+ * the degree, minute and second of plane angle: `90°`, `30′`, `15″`. A unit that follows the
+ * same convention passes this tag to @ref named_unit, after the other arguments and before or
+ * after a point origin:
+ *
+ * @code{.cpp}
+ * // right ascension in astronomy is written as 5ʰ 35ᵐ, with no space
+ * inline constexpr struct hour_angle final :
+ *   named_unit<symbol_text{u8"ʰ", "h"}, mag<15> * non_si::degree, no_space_before_unit_symbol> {} hour_angle;
+ *
+ * void print_right_ascension() { std::cout << 5 * hour_angle << '\n'; }  // 5ʰ
+ * @endcode
+ *
+ * A prefixed unit, or another @ref named_unit defined in terms of a unit that passes the tag,
+ * has a symbol of its own, so it is printed with the space unless it passes the tag too.
+ * A format specification without `%?`, such as `{:%N %U}`, ignores the tag.
+ *
+ * @see [Text Output](docs:users_guide/framework_basics/text_output#no-space-before-the-unit-symbol)
+ * in the User's Guide
+ */
+MP_UNITS_EXPORT inline constexpr struct no_space_before_unit_symbol {
+} no_space_before_unit_symbol;
+
+namespace detail {
+
+// Whatever `named_unit` accepts after the unit's definition, in any order.
+template<typename T>
+concept NamedUnitProperty =
+  PointOrigin<T> || std::is_same_v<std::remove_const_t<T>, struct mp_units::no_space_before_unit_symbol>;
+
+template<auto V>
+concept NamedUnitArgument =
+  std::is_base_of_v<unit_interface, MP_UNITS_NTTP_HACK(decltype(V))> ||
+  (QuantitySpec<MP_UNITS_NTTP_HACK(decltype(V))> && QuantitySpecIsAKind<V>) ||
+  NamedUnitProperty<MP_UNITS_NTTP_HACK(decltype(V))> ||
+  unsatisfied<"'{}' is neither a unit, a quantity kind, a point origin nor 'no_space_before_unit_symbol'">(
+    type_name(V));
+
 template<auto... Args>
-concept NamedUnitArguments = (... && QuantitySpecIsAKind<Args>);
+concept AtMostOnePointOrigin =
+  (std::size_t{0} + ... + std::size_t{PointOrigin<MP_UNITS_NTTP_HACK(decltype(Args))>}) <= 1 ||
+  unsatisfied<"A unit takes at most one point origin">();
+
+template<auto... Args>
+concept AtMostOneNoSpaceTag = (std::size_t{0} + ... +
+                               std::size_t{std::is_same_v<std::remove_const_t<MP_UNITS_NTTP_HACK(decltype(Args))>,
+                                                          struct mp_units::no_space_before_unit_symbol>}) <= 1 ||
+                              unsatisfied<"'no_space_before_unit_symbol' is given more than once">();
+
+template<auto... Args>
+[[nodiscard]] consteval bool properties_come_last()
+{
+  bool property_seen = false;
+  bool in_order = true;
+  ((in_order = in_order && (!property_seen || NamedUnitProperty<MP_UNITS_NTTP_HACK(decltype(Args))>),
+    property_seen = property_seen || NamedUnitProperty<MP_UNITS_NTTP_HACK(decltype(Args))>),
+   ...);
+  return in_order;
+}
+
+// Most units take no property, and the fold spares them the function instantiation.
+template<auto... Args>
+concept PropertiesComeLast =
+  !(... || NamedUnitProperty<MP_UNITS_NTTP_HACK(decltype(Args))>) || properties_come_last<Args...>() ||
+  unsatisfied<"A point origin and 'no_space_before_unit_symbol' come after the unit and the quantity kind">();
+
+// Counted with a fold, not `sizeof...`: Clang 22 and later take a constraint in a concept that reads a non-type pack
+// only through `sizeof...` as satisfied (llvm/llvm-project#246501).
+// A single argument is the unit's definition, so most units skip the checks on the properties.
+template<auto... Args>
+concept NamedUnitArguments =
+  (... && NamedUnitArgument<Args>) &&
+  ((std::size_t{0} + ... + ((void)Args, std::size_t{1})) == 1 ||
+   (AtMostOnePointOrigin<Args...> && AtMostOneNoSpaceTag<Args...> && PropertiesComeLast<Args...>));
 
 }  // namespace detail
 
@@ -60,8 +138,23 @@ MP_UNITS_EXPORT template<symbol_text Symbol, auto... Args>
   requires detail::NamedUnitArguments<Args...>
 struct named_unit;
 
-// `is_base_of_v` rather than `derived_from`: one constraint atom instead of two, evaluated per type; the base is
-// always public and unambiguous, so the convertibility atom `derived_from` adds can never fail here.
+namespace detail {
+
+// The whole test behind `Unit` is one variable template, so the concept has a single atomic constraint. Written in the
+// concept as an `&&` chain it is four atoms, all of them evaluated for every type that satisfies `Unit`. The defaulted
+// parameter keeps the remaining traits from being instantiated for a type that doesn't derive from the interface.
+// `is_base_of_v` rather than `derived_from`: the base is always public and unambiguous, so the convertibility check
+// that `derived_from` adds can never fail here.
+template<typename T, bool = std::is_base_of_v<unit_interface, T>>
+constexpr bool is_unit = false;
+
+template<typename T>
+constexpr bool is_unit<T, true> =
+  symbolic_constant_traits<T> && !is_specialization_of_v<std::remove_const_t<T>, named_unit> &&
+  !is_specialization_of_prefixed_unit<std::remove_const_t<T>>;
+
+}  // namespace detail
+
 /**
  * A concept matching every unit
  *
@@ -85,7 +178,7 @@ struct named_unit;
  * @endcode
  *
  * @code{.cpp}
- * // a trait keyed by unit, like the library's own `space_before_unit_symbol` customization point
+ * // a trait keyed by unit
  * template<Unit auto U>
  * constexpr std::string_view spelled_name = "";
  *
@@ -111,9 +204,7 @@ struct named_unit;
  * @see [Concepts](docs:users_guide/advanced_topics/concepts#Unit) in the User's Guide
  */
 MP_UNITS_EXPORT template<typename T>
-concept Unit = std::is_base_of_v<detail::unit_interface, T> && detail::SymbolicConstant<T> &&
-               !is_specialization_of_v<std::remove_const_t<T>, named_unit> &&
-               !detail::is_specialization_of_prefixed_unit<std::remove_const_t<T>>;
+concept Unit = detail::is_unit<T>;
 
 /**
  * A concept matching the units that `prefixed_unit` accepts
@@ -185,13 +276,13 @@ concept PrefixableUnit = Unit<T> && is_derived_from_specialization_of_v<T, named
 MP_UNITS_EXPORT template<typename U, auto QS>
 concept UnitOf =
   Unit<U> && QuantitySpec<MP_UNITS_NTTP_HACK(decltype(QS))> &&
-  (mp_units::utility::implicitly_convertible(get_quantity_spec(U{}), QS) ||
+  (mp_units::detail::unit_kind_convertible(get_quantity_spec(U{}), QS) ||
    (unsatisfied<"Unit '{}' is associated with quantity of kind '{}' which is not convertible to the '{}' quantity">(
      U{}, type_name(get_quantity_spec(U{})._quantity_spec_), type_name(QS))));
 
-MP_UNITS_EXPORT [[nodiscard]] consteval auto get_canonical_unit(Unit auto u);
-
 namespace detail {
+
+MP_UNITS_EXPORT [[nodiscard]] consteval auto get_canonical_unit(Unit auto u);
 
 template<auto U1, auto U2>
 concept UnitsOfCompatibleQuantities =
@@ -201,11 +292,12 @@ concept UnitsOfCompatibleQuantities =
 
 template<auto U1, auto U2>
 concept ConvertibleUnits =
-  (mp_units::get_canonical_unit(U1).reference_unit == mp_units::get_canonical_unit(U2).reference_unit) ||
+  (mp_units::detail::get_canonical_unit(U1).reference_unit ==
+   mp_units::detail::get_canonical_unit(U2).reference_unit) ||
   unsatisfied<
     "Units '{}' and '{}' are not convertible because they are defined in terms of "
-    "different reference units ('{}' and '{}')">(U1, U2, mp_units::get_canonical_unit(U1).reference_unit,
-                                                 mp_units::get_canonical_unit(U2).reference_unit);
+    "different reference units ('{}' and '{}')">(U1, U2, mp_units::detail::get_canonical_unit(U1).reference_unit,
+                                                 mp_units::detail::get_canonical_unit(U2).reference_unit);
 
 template<typename U1, auto U2>
 concept UnitConvertibleTo =

@@ -31,6 +31,7 @@
 #include <mp-units/framework/quantity_point_concepts.h>
 #include <mp-units/framework/quantity_spec.h>
 #include <mp-units/framework/reference_concepts.h>
+#include <mp-units/framework/reference_operators.h>
 #include <mp-units/framework/representation_concepts.h>
 
 #ifndef MP_UNITS_IN_MODULE_INTERFACE
@@ -72,7 +73,7 @@ MP_UNITS_EXPORT_BEGIN
  */
 template<QuantitySpec Q, Unit U>
   requires detail::SymbolicArg<Q> && detail::SymbolicArg<U>
-struct reference {
+struct reference : detail::reference_operators {
   [[nodiscard]] friend consteval QuantitySpec auto get_quantity_spec(reference) { return Q{}; }
 
   [[deprecated("2.6.0: `Q` definition should not be marked `final`")]] [[nodiscard]] friend consteval QuantitySpec auto
@@ -132,7 +133,15 @@ struct reference {
     return {};
   }
 
-  [[nodiscard]] friend consteval detail::reference_t<inverse(Q{}), inverse(U{})> inverse(reference) { return {}; }
+  // `inverse`, `sqrt` and `cbrt` are templates so that each return type is computed only when that function is called.
+  // The return type of a non-template friend is computed when its class is instantiated, which computes the three
+  // results for every `reference<Q, U>` a program uses: nearly 30 % of the instantiations of code that uses typed
+  // references.
+  template<std::same_as<reference> R>
+  [[nodiscard]] friend consteval detail::reference_t<inverse(get_quantity_spec(R{})), inverse(get_unit(R{}))> inverse(R)
+  {
+    return {};
+  }
 
   /**
    * Computes the value of a reference raised to the `Num/Den` power
@@ -150,98 +159,21 @@ struct reference {
   /**
    * Computes the square root of a reference
    */
-  [[nodiscard]] friend consteval detail::reference_t<sqrt(Q{}), sqrt(U{})> sqrt(reference) { return {}; }
+  template<std::same_as<reference> R>
+  [[nodiscard]] friend consteval detail::reference_t<sqrt(get_quantity_spec(R{})), sqrt(get_unit(R{}))> sqrt(R)
+  {
+    return {};
+  }
 
   /**
    * Computes the cubic root of a reference
    */
-  [[nodiscard]] friend consteval detail::reference_t<cbrt(Q{}), cbrt(U{})> cbrt(reference) { return {}; }
+  template<std::same_as<reference> R>
+  [[nodiscard]] friend consteval detail::reference_t<cbrt(get_quantity_spec(R{})), cbrt(get_unit(R{}))> cbrt(R)
+  {
+    return {};
+  }
 };
-
-
-template<typename FwdRep, Reference R, RepresentationOf<get_quantity_spec(R{})> Rep = std::remove_cvref_t<FwdRep>>
-  requires(!detail::OffsetUnit<decltype(get_unit(R{}))>)
-[[nodiscard]] constexpr quantity<R{}, Rep> operator*(FwdRep && lhs, R r)
-{
-  return quantity{std::forward<FwdRep>(lhs), r};
-}
-
-template<typename FwdRep, Reference R, RepresentationOf<get_quantity_spec(R{})> Rep = std::remove_cvref_t<FwdRep>>
-  requires(!detail::OffsetUnit<decltype(get_unit(R{}))>)
-[[nodiscard]] constexpr Quantity auto operator/(FwdRep && lhs, R)
-{
-  return quantity{std::forward<FwdRep>(lhs), inverse(R{})};
-}
-
-template<typename FwdRep, Reference R, RepresentationOf<get_quantity_spec(R{})> Rep = std::remove_cvref_t<FwdRep>>
-  requires detail::OffsetUnit<decltype(get_unit(R{}))>
-[[deprecated(
-  "2.3.0: References using offset units (e.g., temperatures) should be constructed with the `delta` or `point` "
-  "helpers")]] constexpr auto operator*(FwdRep && lhs, R r)
-{
-  return quantity{std::forward<FwdRep>(lhs), r};
-}
-
-template<typename FwdRep, Reference R, RepresentationOf<get_quantity_spec(R{})> Rep = std::remove_cvref_t<FwdRep>>
-  requires detail::OffsetUnit<decltype(get_unit(R{}))>
-[[deprecated(
-  "2.3.0: References using offset units (e.g., temperatures) should be constructed with the `delta` or `point` "
-  "helpers")]] constexpr auto operator/(FwdRep && lhs, R)
-{
-  return quantity{std::forward<FwdRep>(lhs), inverse(R{})};
-}
-
-template<Reference R, typename Rep>
-  requires RepresentationOf<std::remove_cvref_t<Rep>, get_quantity_spec(R{})>
-// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
-constexpr auto operator*(R, Rep&&)
-#if MP_UNITS_HAS_DELETED_FUNCTION_MESSAGE
-  = delete ("To create a `quantity` use `Rep * R`");
-#else
-  = delete;
-#endif
-
-template<Reference R, typename Rep>
-  requires RepresentationOf<std::remove_cvref_t<Rep>, get_quantity_spec(R{})>
-// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
-constexpr auto operator/(R, Rep&&)
-#if MP_UNITS_HAS_DELETED_FUNCTION_MESSAGE
-  = delete ("To create a `quantity` use `Rep / R`");
-#else
-  = delete;
-#endif
-
-template<typename FwdQ, Reference R, Quantity Q = std::remove_cvref_t<FwdQ>>
-[[nodiscard]] constexpr Quantity auto operator*(FwdQ&& q, R)
-{
-  return quantity{std::forward<FwdQ>(q).numerical_value_is_an_implementation_detail_, Q::reference * R{}};
-}
-
-template<typename FwdQ, Reference R, Quantity Q = std::remove_cvref_t<FwdQ>>
-[[nodiscard]] constexpr Quantity auto operator/(FwdQ&& q, R)
-{
-  return quantity{std::forward<FwdQ>(q).numerical_value_is_an_implementation_detail_, Q::reference / R{}};
-}
-
-template<Reference R, typename Q>
-  requires Quantity<std::remove_cvref_t<Q>>
-// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
-constexpr auto operator*(R, Q&& q)
-#if MP_UNITS_HAS_DELETED_FUNCTION_MESSAGE
-  = delete ("To multiply a `quantity` by a unit use `Q * R`");
-#else
-  = delete;
-#endif
-
-template<Reference R, typename Q>
-  requires Quantity<std::remove_cvref_t<Q>>
-// NOLINTNEXTLINE(cppcoreguidelines-missing-std-forward)
-constexpr auto operator/(R, Q&& q)
-#if MP_UNITS_HAS_DELETED_FUNCTION_MESSAGE
-  = delete ("Create a `quantity` from the unit before dividing it by another `quantity`");
-#else
-  = delete;
-#endif
 
 MP_UNITS_EXPORT_END
 

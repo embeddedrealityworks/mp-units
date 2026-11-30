@@ -8,19 +8,98 @@ This page documents the version history and changes for the **mp-units** library
 
 ### 2.6.0 <small>TBD</small> { id="2.6.0" }
 
+- (!) feat: `isq_angle` redefines every ISQ quantity that involves an angle, the radiometric
+      and photometric ones included, and keeps their ISQ subkinds. `isq_angle::rotation` and
+      `isq_angle::propagation_coefficient` are now the ISQ quantities, without an angle
 - feat: `hep::beta_from_gamma()` and `hep::gamma_from_beta()` convert between the Lorentz
       factor and the relativistic β, a relation that no quantity equation can state
 - feat: `hep::lorentz_factor` is defined as `hep::coordinate_time / hep::proper_time`, so
       the ratio of the two times converts to it explicitly
+- (!) fix: `1 * Hz` no longer converts to a `quantity<rad / s>`, not even explicitly.
+      50 Hz is about 314 rad/s (ω = 2π f), and the conversion would keep the number. A
+      kind has no conversion to a target that adds a declared kind, such as an angle, and
+      doesn't reach the tree of the kind's quantity, such as a frequency. Write
+      `2 * π * rad * f` instead. The reverse is closed the same way for a target that is
+      a kind: `quantity<Hz>(omega)` and `omega.in(Hz)` are ill-formed, and
+      `omega / (2 * π * rad)` gives the frequency. `quantity<isq::frequency[Hz]>(omega)`
+      stays ill-formed, as `rad / s` and `Hz` measure no common quantity. A typed target
+      in a unit of its own is still reached explicitly, as in
+      `quantity<isq::angular_momentum[kg * m2 / s]>(q)` with `q` in `kg m² rad / s`
+- (!) refactor: `isq::angular_frequency` and `isq_angle::angular_frequency` are defined
+      as `phase_angle * frequency` (ω = 2π f), so
+      `isq::phase_angle(2 * π * rad) * isq::frequency(f)` converts to it implicitly. A
+      typed `phase_angle / duration` converts to it only explicitly, as a duration isn't
+      necessarily a period duration
+- (!) refactor: `isq::phase_angle` is no longer declared with `subkind`, so a phase angle
+      adds to and compares with angles such as a rotational displacement. With the
+      `subkind` rule below, `quantity<isq::phase_angle[rad]> phase = 1 * rad;` and
+      `quantity<isq::angular_frequency[rad / s]> omega = 2 * rad / s;` would have been
+      ill-formed otherwise
+- (!) fix: a quantity of a kind converts implicitly only into quantities of that kind. A
+      quantity declared with `subkind` starts a kind of its own. A quantity of the
+      parent's kind now converts to it only explicitly, and the conversion back was
+      explicit already. `1 * rad + 1 * one`, `1 * rad == 1 * one`,
+      `quantity<isq::angular_measure[rad]> angle = 0.5 * one;`, and
+      `quantity<isq::loss_angle[rad]> delta = 0.1 * rad;` are ill-formed, and
+      `isq::angular_measure(0.5 * one)` and `isq::loss_angle(0.1 * rad)` say which
+      quantity is meant. The same holds for a declared kind written in the target, also as
+      one of its factors, so `1 / s` converts to a `quantity<rad / s>` and `1 * kg / m3`
+      to a _mass concentration of water_ only explicitly, and for the declared axes of a
+      vector decomposition, which a simple quantity such as `30 * km / h` no longer fills.
+      A unit of the parent's kind still measures the subkind, so
+      `isq::angular_measure[one]` is valid. `1 * deg + 1 * percent` used to be a hard
+      error inside the library, and the constraints of `operator+` now reject it
+- fix: a quantity declared with `subkind` under a parent that carries another declared
+      kind converts to that parent and from it explicitly also when squared, in a product
+      or in a quotient. Only the bare pair converted, and
+      `pow<2>(child)` to `pow<2>(parent)` was not even castable
+- (!) refactor: `isq::phase_speed` and `isq::group_speed` are children of `isq::speed`,
+      and `isq::phase_speed_of_electromagnetic_waves` of `isq::phase_speed`, so they
+      convert to `isq::speed` implicitly; a phase speed is non-negative, a group speed may
+      be negative
+- fix: `rad * rad` and `deg * deg` measure `isq::solid_angular_measure`, and
+      `pow<2>(isq::angular_measure)` converts to it explicitly. `rad` and `rad * rad * rad`
+      don't measure it
+- fix: a quantity declared with `subkind` under a parent that carries an angle doesn't
+      convert to a quantity with the angle on the other side of the fraction, such as
+      `inverse(isq::duration * isq::angular_measure)`
+- fix: `q.in(u)`, `value_cast` and `numerical_value_in` ask whether the new unit
+      measures the quantity, not whether the two units' kinds relate on their own, so a
+      sampling rate in hertz times a duration converts to a unit of samples. A conversion
+      that changes the quantity still asks both, so `quantity<isq::frequency[Hz]>(omega)`
+      stays ill-formed
+- fix: `kind_of<isq::acceleration * isq::time>` converts implicitly to a child of
+      `isq::speed`: the factors that the equations of a kind bring in pair as kinds too
+- fix: a product converts as the equations of its factors give also where an equation
+      names the factor's own parent, as in `isq::width * eff` to a length defined as
+      `isq::length * eff`
+- fix: the common unit of an angle unit and a unit of a number, such as `deg` and
+      `percent`, measures an angle, so
+      `isq::angular_measure(1. * percent) + isq::angular_measure(1. * deg)` compiles
+      instead of failing inside the library
+- fix: `exp()` converts its argument to the unit `one` first, so `exp(50. * percent)` is
+      e^0.5, not e^50
+- refactor: `exp()` for a quantity is deprecated. Call `exp` on the number, as in
+      `using std::exp; exp(q.numerical_value_in(one))`
+- fix: `si::sin()`, `si::cos()`, and `si::tan()` reject a number in their constraints, so
+      a check whether they accept one compiles and answers `false`
 - (!) fix: `RepresentationOf` rejects a cv-qualified type and a reference. A `const`
       type already failed it, but a `volatile` one was accepted, and every arithmetic
       operation of the quantity then accessed a volatile object. Read a hardware register
       into a plain value and convert that value instead. Checking a reference used to be
       a hard error, and it is now `false`
+- (!) fix: `quantity_spec` takes each property at most once. A second `subkind` or
+      `non_negative` used to compile, and so did two different `quantity_tensor_order` or
+      `quantity_field` values, of which only the first took effect
 - feat: `numerical_value_in<Rep>(unit)` and `numerical_value_in<Rep>(unit, policy)` return
       the numerical value in another representation type, with the rules of
       `in<Rep>(unit)` and `in<Rep>(unit, policy)`, for a quantity and for a point at its
       default origin
+- refactor: a unit printed with no space before its symbol, such as `°`, passes the
+      `no_space_before_unit_symbol` tag to `named_unit`, before or after its point origin.
+      The `space_before_unit_symbol` variable template is deprecated. A specialization of
+      it still takes effect, but GCC and Clang don't warn about such a specialization, so
+      replace it with the tag
 - (!) refactor: `QuantityLike` and `QuantityPointLike` are implementation details, as in
       P3045. A type that `quantity_like_traits` or `quantity_point_like_traits` describes
       converts as before. Code that named a concept, such as a `static_assert` checking a
@@ -32,6 +111,9 @@ This page documents the version history and changes for the **mp-units** library
 - refactor: `get_common_unit`, `get_common_reference`, and `get_common_quantity_spec` are
       deprecated, as P3045 no longer proposes them. `std::common_type_t` of two
       quantities names a type that can hold both
+- fix: `q += other` and `q -= other` compile when `other` scales to the unit of `q` only
+      in the representation of `q`, as in `q += 1 * m` for a `q` of `1. * km`. The
+      constraints accepted such operands and the body then failed to compile.
 - fix: `wrap_to_range` and `reflect_in_range` no longer overflow a standard integer
       representation when the length of the range, or the period of the reflection (twice
       that length), exceeds the representation's maximum
@@ -75,6 +157,9 @@ This page documents the version history and changes for the **mp-units** library
 - fix: `point_for()` keeps a wrapper representation such as `constrained` when the offset
       of the origin is of its underlying type, so a violation is reported through the
       representation's handler. The result used to be a point of the underlying type
+- (!) fix: an origin offset whose deltas hold integers is computed exactly. An operation
+      on points or origins whose offset doesn't fit the unit and representation type of its
+      result no longer compiles
 - (!) fix: `uncertain<T>` compares central values only, in both `==` and `<=>`, and
       the uncertainty no longer takes part. A value whose central value equals the upper
       bound of a `check_in_range` origin, such as `1000 ± 0.5 kg` against
@@ -129,9 +214,10 @@ This page documents the version history and changes for the **mp-units** library
       deprecated
 - refactor: `scale<To>(M, value)` is renamed to `scale_by_magnitude<To>(M, value)`, which
       says what the value is scaled by. The former name is deprecated
-- fix: the displacement between two point origins keeps a named unit that already is the
-      coarsest exact one, so a `-27 cm` origin offset and the point differences across it
-      print in `cm` rather than in `(1/100 m)`
+- feat: cross-origin point differences, and a point minus an origin, re-express an integral
+      origin offset in a coarser exact unit when one is available (#714)
+- fix: a point converts to another origin of its absolute point origin only when its delta
+      from that origin converts
 - refactor: `quantity_from()` and `quantity_from_zero()` of a quantity point are renamed to
       `delta_from()` and `delta_from_zero()`. They return a delta, and once a point is a
       `quantity` too, "quantity from" no longer says which one. The former names are
@@ -353,7 +439,10 @@ This page documents the version history and changes for the **mp-units** library
       so they are ill-formed for every simple quantity such as `30.0 * km / h`. MSVC up
       to 19.51 instantiates the initializer of every such member eagerly, so there none
       of these `character` members exist
-- (!) refactor: `quantity_spec::dimension` is deprecated in favour of `get_dimension(qs)`
+- (!) refactor: `quantity_spec::dimension` is deprecated in favour of `get_dimension(qs)`.
+      A derived quantity spec such as `isq::length / isq::time` loses the member outright,
+      because declaring it computed a dimension for every intermediate result of a
+      quantity equation
 - feat: the GLM integration models the tuple protocol for `glm::vec`. GLM states a
       vector's length only through its static `length()`, so the plugin maps that onto
       `std::tuple_size` and adds the matching `std::tuple_element` and `get<I>`. A GLM
@@ -613,11 +702,19 @@ This page documents the version history and changes for the **mp-units** library
       or `codata::codata2014::magnetic_constant` for the exact pre-2019 one. These are NOT
       interchangeable with the `hep` constants of the same name, which belong to a
       different system of quantities
-- deprecated: `implicitly_convertible`, `explicitly_convertible` and `castable` in
-      `mp_units`. They are not proposed for standardization and have moved to
-      `mp_units::utility`. ADL doesn't find them there, so qualify the call:
-      `utility::implicitly_convertible(isq::width, isq::length)`. A generic interface
-      should constrain with `QuantityOf` or `QuantityPointOf` instead
+- deprecated: `implicitly_convertible`, `explicitly_convertible`, `castable` and
+      `interconvertible` in `mp_units`. They are not proposed for standardization and
+      have moved to `mp_units::utility`. ADL doesn't find them there, so qualify the
+      call: `utility::implicitly_convertible(isq::width, isq::length)`. A generic
+      interface should constrain with `QuantityOf` or `QuantityPointOf` instead
+- deprecated: `equivalent` in `mp_units`. It is not proposed for standardization and has
+      moved to `mp_units::utility`, so qualify the call: `utility::equivalent(N * m, J)`
+- (!) refactor: `get_canonical_unit` moved to `mp_units::detail`. It returned an
+      implementation detail, and the canonical form of a unit is the library's own choice
+- (!) refactor: the operators that combine a number or a quantity with a reference, such
+      as `42 * m` and `q / s`, and `operator<<` of a dimension and of a unit are hidden
+      friends now, so only argument-dependent lookup finds them. A qualified call such as
+      `mp_units::operator*(42, m)` doesn't compile
 - (!) refactor: `pi_c`, the magnitude constant behind the `pi` unit, is an implementation
       detail now. Use the `pi` unit instead, e.g., `pi * metre` rather than
       `mag<pi_c> * metre`
@@ -741,7 +838,7 @@ This page documents the version history and changes for the **mp-units** library
         inverse of `point<Unit>(value)`) (#813)
 - (!) feat: rounding policies (`truncated`, `rounded`, `rounded_down`, `rounded_up`) added
         for truncating conversions; passed as the last argument of `in()`, `numerical_value_in()`,
-        and `value_cast()` (#534)
+        and `value_cast()`; a floating-point destination accepts only `truncated` (#534)
 - (!) refactor: `force_in()` and `force_numerical_value_in()` deprecated (use `in()` and
         `numerical_value_in()` with a rounding policy, e.g. `truncated`) (#534)
 - (!) fix: truncating conversions by an irrational factor (e.g. `rad` -> `deg`) now round
@@ -817,6 +914,8 @@ This page documents the version history and changes for the **mp-units** library
        eliminate duplication between the Python script and the Conan recipe
 - ci: `generate-matrix-summary.py` added to write a Markdown build matrix table
        and per-value coverage statistics to `GITHUB_STEP_SUMMARY`
+- build: Apple Clang 21 supported
+- ci: released GCC 15 and 16, and arm64 Linux tested
 - chore: `site/` subdirectory added to `.gitignore`
 - chore: persistency for conan and pipx packages added to devcontainer
 - docs: systems reference documentation generator added

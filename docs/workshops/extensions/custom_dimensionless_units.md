@@ -52,7 +52,7 @@ int bad2 = weekly_units + trucks_needed;   // Mixing units and trucks!
 1. Define custom dimensionless units for `unit` and `carton` with fixed
    compile-time scaling (1 carton = 12 units).
 2. Given:
-    - Production rate: `3 * unit / min`
+    - Production rate: `3. * unit / min`
     - Working hours per day: `14 * h`
     - Working days per week: `5`
     - Truck capacity: `60 * carton / truck`
@@ -130,7 +130,7 @@ int main()
       using namespace mp_units;
       using namespace mp_units::si::unit_symbols;
 
-      quantity production_rate = 3 * unit / min;
+      quantity production_rate = 3. * unit / min;
       quantity hours_per_day = 14 * h;
       quantity days_per_week = 5;
       quantity truck_capacity = 60 * carton / truck;
@@ -193,18 +193,22 @@ int main()
     quantity production = 25200 * unit;  // Integer quantity (counting discrete items)
 
     // Automatic conversion when no precision loss:
-    std::cout << production.in(unit);           // "25200 unit"
+    std::cout << production.in(unit);           // 25200 unit
 
     // For conversions that could truncate, specify representation type:
-    std::cout << production.in<double>(carton); // "2100 carton" (divided by 12)
+    // divided by 12
+    std::cout << production.in<double>(carton); // 2100 carton
 
     // Or keep the integer count and say how a partial carton should round:
     quantity partial = 25199 * unit;
-    std::cout << partial.in(carton, rounded_down);  // "2099 carton" (full cartons only)
-    std::cout << partial.in(carton, rounded_up);    // "2100 carton" (cartons needed to ship it)
+    // full cartons only
+    std::cout << partial.in(carton, rounded_down);  // 2099 carton
+    // cartons needed to ship it
+    std::cout << partial.in(carton, rounded_up);    // 2100 carton
 
     quantity from_cartons = 2100 * carton;
-    std::cout << from_cartons.in(unit);         // "25200 unit" (multiplied by 12)
+    // multiplied by 12
+    std::cout << from_cartons.in(unit);         // 25200 unit
     ```
 
     No manual multiplication or division—the library handles it based on the magnitude.
@@ -217,7 +221,7 @@ int main()
     // snippet-setup: inline constexpr struct unit : named_unit<"unit", kind_of<dimensionless>> {} unit;
     // snippet-setup: inline constexpr struct carton : named_unit<"carton", mag<12> * unit> {} carton;
     // snippet-setup: inline constexpr struct truck : named_unit<"truck", kind_of<dimensionless>> {} truck;
-    // snippet-setup: quantity production_rate = 3 * unit / min;
+    // snippet-setup: quantity production_rate = 3. * unit / min;
     // snippet-setup: quantity hours_per_day = 14 * h;
     // snippet-setup: quantity days_per_week = 5;
     // snippet-setup: quantity truck_capacity = 60 * carton / truck;
@@ -239,9 +243,10 @@ int main()
         `floor<Unit>(q)` and `ceil<Unit>(q)` round to a whole number of the target unit and
         keep the representation type, so they also work on floating-point quantities. The
         `rounded_down` and `rounded_up` policies round the result of a *conversion* to a
-        value the destination type can represent, so they change nothing when that value is
-        already exact. For an integer quantity converted to a coarser unit the two
-        coincide, and `partial.in(carton, rounded_up)` is the cheaper spelling.
+        value the destination type can represent, so a floating-point destination, which
+        already holds the exact value, rejects them. For an integer quantity converted to a
+        coarser unit the two coincide, and `partial.in(carton, rounded_up)` is the cheaper
+        spelling.
 
     ### Beyond physics: Business and logistics applications
 

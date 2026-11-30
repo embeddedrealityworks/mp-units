@@ -33,6 +33,14 @@ that reports a deprecation counts as a failure, because a sample that teaches a
 deprecated spelling is out of date. A sample from a doc comment also gets the
 header it documents.
 
+A trailing comment on a statement that writes to standard output (`std::cout`,
+`std::print`, `std::println`) is what that statement prints: the whole line, without
+the newline. A sample with such comments is also linked and run, with a mark written
+after each of those statements, and each comment is compared with the last line
+printed since the mark before it. A statement that runs never or more than once is
+reported, and so is a program that fails. A comment starting with `❌`, or a page
+annotation such as `(1)!`, is not output.
+
 Where the body belongs is decided by trying each placement and keeping whichever
 the compiler accepts. Given files, only the samples in those files are checked
 (with the samples they are compiled after), unless one of them is this script or a
@@ -41,7 +49,8 @@ checked sample fails.
 
 The outcome of every compile is kept in ~/.cache with the files it read, and reused
 while none of them changed. A second run over unchanged sources compiles again only a
-sample whose `#include` isn't found.
+sample whose `#include` isn't found. A precompiled header whose checkout is gone, or that
+no run has used for a week, is deleted.
 """
 
 import argparse
@@ -236,6 +245,92 @@ def rejected_groups(lines):
     return groups
 
 
+# A statement that writes to standard output. Its trailing comment shows what it prints.
+OUTPUT_CALL = re.compile(r"\bstd::(?:cout\b|print\s*\(|println\s*\()")
+# A trailing comment that annotates the page rather than showing output: `// (1)!`
+ANNOTATION = re.compile(r"^\(\d+\)!$")
+# Written after each statement whose output is checked, so its output can be told apart.
+MARK_BEGIN, MARK_END = "\x1e", "\x1f"
+OUTPUT_RUNTIME = (
+    "#include <cstdio>\n"
+    "#include <iostream>\n"
+    "inline void mp_units_snippet_mark(int line)\n"
+    "{\n"
+    "  std::cout << std::flush;\n"
+    "  std::fflush(stdout);\n"
+    '  std::printf("\\x1e%d\\x1f", line);\n'
+    "  std::fflush(stdout);\n"
+    "}"
+)
+RUN_TIMEOUT = 10  # seconds a sample may run
+
+
+def output_comments(lines):
+    """The lines whose trailing comment shows what their statement prints, by index.
+
+    The statement writes to standard output and ends on that line, and the comment is
+    neither a `❌` nor a page annotation.
+    """
+    out = {}
+    for i, line in enumerate(lines):
+        if not is_code(line) or "//" not in line or not code_of(line).endswith(";"):
+            continue
+        comment = line.split("//", 1)[1].strip()
+        if not comment or comment.startswith("❌") or ANNOTATION.match(comment):
+            continue
+        start = i
+        while (
+            start > 0
+            and is_code(lines[start - 1])
+            and not ends_statement(lines[start - 1])
+        ):
+            start -= 1
+        if any(OUTPUT_CALL.search(code_of(lines[j])) for j in range(start, i + 1)):
+            out[i] = comment
+    return out
+
+
+def marked(line, i):
+    """Line `i` with a mark written after its statement, on the same line."""
+    pos = line.index("//")
+    return f"{line[:pos].rstrip()} ::mp_units_snippet_mark({i});  {line[pos:]}"
+
+
+def output_problems(stdout, expected):
+    """What differs between the printed output and the comments, as (line index, message) pairs.
+
+    A comment is compared with the last line its statement printed, which is everything
+    printed since the mark before it.
+    """
+    printed, runs = {}, {}
+    pieces = stdout.split(MARK_BEGIN)
+    since = pieces[0]
+    for piece in pieces[1:]:
+        number, _, after = piece.partition(MARK_END)
+        i = int(number)
+        runs[i] = runs.get(i, 0) + 1
+        printed.setdefault(i, since)
+        since = after
+    problems = []
+    for i, want in sorted(expected.items()):
+        if runs.get(i, 0) != 1:
+            times = "never" if not runs.get(i) else f"{runs[i]} times"
+            problems.append(
+                (
+                    i,
+                    f"the statement runs {times}, so its comment can't show what it prints",
+                )
+            )
+            continue
+        text = printed[i][:-1] if printed[i].endswith("\n") else printed[i]
+        got = text.rsplit("\n", 1)[-1].rstrip()
+        if got != want.rstrip():
+            problems.append(
+                (i, f"prints `{got}`, but its comment says `{want.rstrip()}`")
+            )
+    return problems
+
+
 class Sample:
     def __init__(self, origin, line, body, template, header=None, std=None):
         self.origin, self.line, self.template, self.std = origin, line, template, std
@@ -249,6 +344,9 @@ class Sample:
         self.context = None  # what a sample compiled after this one gets
         self.error = ""
         self.error_line = line
+        self.output_failed = (
+            False  # compiles, but prints something its comments don't show
+        )
         self.embed = (
             False  # an embedded file, compiled only as another sample's context
         )
@@ -691,7 +789,7 @@ def contribution(lines, placement):
     return part
 
 
-def render(sample, lines, placement, ctx, pch="", prologue="", epilogue=""):
+def render(sample, lines, placement, ctx, pch="", prologue="", epilogue="", runtime=""):
     """The translation unit, and a map from its line numbers to the sample's own lines."""
     out = []
 
@@ -703,6 +801,8 @@ def render(sample, lines, placement, ctx, pch="", prologue="", epilogue=""):
 
     everything = range(len(lines))
     if placement == "raw":
+        if runtime:
+            add(runtime)
         add_body(everything)
     else:
         top = hoisted(lines)
@@ -711,6 +811,8 @@ def render(sample, lines, placement, ctx, pch="", prologue="", epilogue=""):
         rest = [i for i in everything if i not in top]
         if pch:
             add(pch)
+        if runtime:
+            add(runtime)
         add_body(includes)
         if sample.header:
             add(f"#include <{sample.header}>")
@@ -788,6 +890,37 @@ def fingerprint(files):
     return digest.hexdigest()
 
 
+# The tokens that `code_only` has to recognize to tell a comment from the inside of a literal, and
+# the gaps between them. A number is matched whole, so that a digit separator in `1'000` doesn't
+# start a character literal.
+CODE_TOKEN = re.compile(
+    r"""(?P<keep>(?:u8|[uUL])?R"(?P<delim>[^()\\\s]{0,16})\(.*?\)(?P=delim)"
+              |(?:u8|[uUL])?"(?:[^"\\\n]|\\.)*"
+              |(?:u8|[uUL])?'(?:[^'\\\n]|\\.)*'
+              |\.?\d(?:[eEpP][+-]|'\w|[\w.])*
+              |\w+)
+       |(?P<gap>(?:[ \t\f\v\r]+|//[^\n]*|/\*.*?\*/)+)""",
+    re.VERBOSE | re.DOTALL,
+)
+
+
+def code_only(text):
+    """`text` without its comments and without the whitespace that doesn't separate tokens.
+
+    Two headers that differ only in a comment or in indentation compile to the same thing, so
+    a compile result that depends on one is still valid for the other. A comment counts as a
+    space, as it does for the compiler, so `a/**/b` stays two tokens. Lines are spliced first,
+    as in translation phase 2, so a line comment ending in `\\` takes the next line with it.
+    """
+    text = text.replace("\\\r\n", "").replace("\\\n", "")
+
+    def token(m):
+        return m.group(0) if m.group("keep") is not None else " "
+
+    lines = CODE_TOKEN.sub(token, text).split("\n")
+    return "\n".join(s for line in lines if (s := line.strip()))
+
+
 def pch_cache():
     """Where the precompiled headers are kept between runs."""
     root = (
@@ -799,19 +932,79 @@ def pch_cache():
     return root
 
 
+# A precompiled header takes about 300 MB, and every checkout builds its own.
+PCH_MAX_AGE_DAYS = 7
+
+
+def prune_pch_cache(pch_dir):
+    """Deletes the precompiled headers no run can use any more. Returns how many.
+
+    A header is deleted when the checkout it was built from is gone, or when no run has
+    used it for a week. A run that needs one refreshes its time, so a header that a run
+    is compiling with is never old. Leftovers of interrupted builds are deleted after a
+    day.
+    """
+    now, removed = time.time(), 0
+    for deps in pch_dir.glob("pre_*.h.deps"):
+        h = deps.with_suffix("")
+        gch = Path(f"{h}.gch")
+        try:
+            files = deps.read_text(encoding="utf-8").splitlines()[1:]
+            used = (gch if gch.exists() else deps).stat().st_mtime
+        except OSError:
+            continue
+        # the checkout's own files: every template includes headers from both directories
+        checkout = [
+            f
+            for f in files
+            if "/scripts/snippet_templates/" in f or "/src/core/include/" in f
+        ]
+        gone = checkout and not any(Path(f).exists() for f in checkout)
+        if gone or now - used > PCH_MAX_AGE_DAYS * 86400:
+            for p in (gch, deps, h):
+                p.unlink(missing_ok=True)
+            removed += 1
+    for p in pch_dir.glob("pre_*"):
+        try:
+            age = now - p.stat().st_mtime
+        except OSError:
+            continue
+        unbuilt_stub = (
+            p.suffix == ".h"
+            and not Path(f"{p}.gch").exists()
+            and not Path(f"{p}.deps").exists()
+        )
+        if p.suffix in (".tmp", ".d", ".stub") and age > 86400:
+            p.unlink(missing_ok=True)
+        elif unbuilt_stub and age > PCH_MAX_AGE_DAYS * 86400:
+            p.unlink(missing_ok=True)
+    return removed
+
+
 class ResultCache:
     """The outcome of every compile, kept between runs and reused while nothing it read changed.
 
     An entry is found by the compiler, the command line and the source text. An edited
     sample, or one whose context changed, gets a new entry. It records the files the
     compile read and their contents. It is reused only while every one of them is byte
-    for byte the same, so a changed header recompiles exactly the samples that include it, wherever
-    they live. GCC's list of those files leaves out a precompiled header and everything
-    it was built from, so the caller names the header and its `.deps` record adds them.
+    for byte the same, so a changed header recompiles exactly the samples that include
+    it, wherever they live. GCC's list of those files leaves out a precompiled header and
+    everything it was built from, so the caller names the header and its `.deps` record
+    adds them.
+
+    Paths inside the repository are kept relative to it, so every clone and worktree
+    shares the entries. An entry from another checkout is reused only when the files it
+    read hold the same bytes here. An entry keeps the outcomes of the last few states of
+    those files, so checkouts on different branches don't evict each other, and undoing
+    an edit finds the earlier outcome again.
     """
 
     SRC = "\0SRC\0"  # stands in for the generated source's path, which differs between runs
+    ROOT = "\0ROOT\0"  # stands in for the repository, which differs between checkouts
+    # a precompiled header's stub, whose name holds a hash of this checkout's paths
+    PCH_NAME = re.compile(r"\bpre_(\w+?)_[0-9a-f]{16}\.h\b")
     MAX_AGE_DAYS = 30
+    MAX_VARIANTS = 8  # the outcomes kept for one entry, the latest first
 
     def __init__(self, root, cxx):
         self.root = root / "results"
@@ -828,13 +1021,32 @@ class ResultCache:
         self.hits = self.misses = 0
         self.lock = threading.Lock()  # for the counts, updated from every worker
 
+    def portable(self, text):
+        return text.replace(str(ROOT), self.ROOT)
+
+    def local(self, text):
+        return text.replace(self.ROOT, str(ROOT))
+
     def digest(self, name):
-        """One file's contents, read once per run."""
+        """One file's contents, read once per run. `name` is a portable path.
+
+        A file of this repository counts without its comments, so editing a doc comment in a
+        header everything includes doesn't recompile every sample. A sample inside that
+        comment is in the key of its own compile already. Files outside the repository
+        are hashed as they are, since stripping them would only cost time. A precompiled
+        header still counts every byte (see `fingerprint`).
+        """
         if name not in self.digests:
-            path = Path(name)
-            self.digests[name] = hashlib.sha256(
-                path.read_bytes() if path.exists() else b"<missing>"
-            ).hexdigest()
+            path = Path(self.local(name))
+            if not path.exists():
+                data = b"<missing>"
+            elif name.startswith(self.ROOT):
+                data = code_only(
+                    path.read_text(encoding="utf-8", errors="surrogateescape")
+                ).encode(errors="surrogateescape")
+            else:
+                data = path.read_bytes()
+            self.digests[name] = hashlib.sha256(data).hexdigest()
         return self.digests[name]
 
     def fingerprint(self, files):
@@ -842,18 +1054,34 @@ class ResultCache:
             "\0".join(f"{f}\0{self.digest(f)}" for f in files).encode()
         ).hexdigest()
 
-    def compile(self, cmd, src, text, pch=None):
+    def compile(self, cmd, src, text, pch, stub, prepare, execute=None):
         """`cmd` run on `src` holding `text`, which includes the precompiled header `pch`.
 
-        The result comes from the cache when nothing the compile read has changed.
+        `stub` is what the header's stub holds. The result comes from the cache when
+        nothing the compile read has changed. Otherwise `prepare` builds the precompiled
+        header first. `execute`, given the full compiler command, runs it in place of a
+        plain compile, and the standard output it returns is kept too.
         """
         src.write_text(text, encoding="utf-8")
+        # The stub's name differs between checkouts, so its contents identify it instead.
+        # They come from the template, so a pruned stub file changes no key.
+        stub = [hashlib.sha256(stub.encode()).hexdigest()] if pch else []
         key = hashlib.sha256(
-            "\0".join([self.compiler, *cmd, text]).encode()
+            "\0".join(
+                [
+                    self.compiler,
+                    *map(self.portable, cmd),
+                    *stub,
+                    self.PCH_NAME.sub(r"pre_\1.h", self.portable(text)),
+                ]
+            ).encode()
         ).hexdigest()
         entry = self.root / f"{key}.json"
         try:
-            known = json.loads(entry.read_text(encoding="utf-8"))
+            variants = json.loads(entry.read_text(encoding="utf-8"))["variants"]
+        except (OSError, ValueError, KeyError, TypeError):
+            variants = []
+        for known in variants:
             if self.fingerprint(known["deps"]) == known["fingerprint"]:
                 os.utime(entry)
                 with self.lock:
@@ -861,18 +1089,18 @@ class ResultCache:
                 return subprocess.CompletedProcess(
                     cmd,
                     known["returncode"],
-                    "",
-                    known["stderr"].replace(self.SRC, str(src)),
+                    known.get("stdout", ""),
+                    self.local(known["stderr"]).replace(self.SRC, str(src)),
                 )
-        except (OSError, ValueError, KeyError):
-            pass
         with self.lock:
             self.misses += 1
+        prepare()
         depfile = src.with_suffix(".d")
-        r = subprocess.run(
-            [*cmd, "-MD", "-MF", str(depfile), str(src)],
-            capture_output=True,
-            text=True,
+        full = [*cmd, "-MD", "-MF", str(depfile), str(src)]
+        r = (
+            execute(full)
+            if execute
+            else subprocess.run(full, capture_output=True, text=True)
         )
         # No depfile when an `#include` isn't found. That outcome isn't kept, so the
         # file appearing later is noticed.
@@ -885,21 +1113,26 @@ class ResultCache:
             ) - {str(src)}
             depfile.unlink()
             if pch:
-                deps.add(str(pch))
                 deps.update(
                     Path(f"{pch}.deps").read_text(encoding="utf-8").splitlines()[1:]
                 )
-            deps = sorted(deps)
+            # The precompiled header's own record lists its stub, whose name differs between
+            # checkouts. Its contents are in the key already, so nothing in the cache counts.
+            cached = f"{self.root.parent}{os.sep}"
+            deps = sorted({self.portable(d) for d in deps if not d.startswith(cached)})
+            new = {
+                "returncode": r.returncode,
+                "stderr": self.portable(r.stderr.replace(str(src), self.SRC)),
+                "stdout": r.stdout or "",
+                "deps": deps,
+                "fingerprint": self.fingerprint(deps),
+            }
+            variants = [new] + [
+                v for v in variants if v["fingerprint"] != new["fingerprint"]
+            ]
             partial = entry.with_name(f"{entry.name}.{os.getpid()}.{id(src)}.tmp")
             partial.write_text(
-                json.dumps(
-                    {
-                        "returncode": r.returncode,
-                        "stderr": r.stderr.replace(str(src), self.SRC),
-                        "deps": deps,
-                        "fingerprint": self.fingerprint(deps),
-                    }
-                ),
+                json.dumps({"variants": variants[: self.MAX_VARIANTS]}),
                 encoding="utf-8",
             )
             os.replace(partial, entry)
@@ -946,22 +1179,48 @@ def build(args, work, selected):
     }
     wanted = {(tpl, std) for tpl, std in wanted if tpl in templates}
     pch_dir = pch_cache() if not args.no_cache else work
-    preamble = {}
+    if not args.no_cache and (pruned := prune_pch_cache(pch_dir)):
+        print(f"pruned {pruned} unused precompiled headers", flush=True)
+    preamble, stubs = {}, {}
 
-    def precompile(wanted_one):
-        name, std = wanted_one
+    def write_stub(h):
+        if h.exists():
+            os.utime(h)  # in use, so pruning leaves it alone
+        else:
+            partial = pch_dir / f"{h.name}.{os.getpid()}.stub"
+            partial.write_text(stubs[h], encoding="utf-8")
+            os.replace(partial, h)
+
+    for name, std in wanted:
         precompiled, rest = split_preamble(templates[name])
         key = hashlib.sha256(
             "\0".join([*flags(std), precompiled]).encode()
         ).hexdigest()[:16]
         h = pch_dir / f"pre_{name}{std}_{key}.h"
-        gch, deps = Path(f"{h}.gch"), Path(f"{h}.deps")
         preamble[name, std] = (f'#include "{h.name}"', rest, h)
+        stubs[h] = precompiled
+        write_stub(h)
+
+    # A precompiled header is built only when a compile that uses it isn't in the cache,
+    # so a run whose every result is cached builds none of them.
+    pch_locks = {h: threading.Lock() for _, _, h in preamble.values()}
+    pch_ready = set()
+
+    def precompile(name, std):
+        h = preamble[name, std][2]
+        with pch_locks[h]:
+            if h not in pch_ready:
+                build_pch(name, std, h)
+                pch_ready.add(h)
+
+    def build_pch(name, std, h):
+        write_stub(h)  # another run may have pruned it since this one started
+        gch, deps = Path(f"{h}.gch"), Path(f"{h}.deps")
         if not args.no_cache and gch.exists() and deps.exists():
             recorded, *files = deps.read_text(encoding="utf-8").splitlines()
             if fingerprint(files) == recorded:
+                os.utime(gch)  # in use, so pruning leaves it alone
                 return
-        h.write_text(precompiled, encoding="utf-8")
         # moved in place only once complete, so a concurrent run never reads half of one
         partial, depfile = (
             pch_dir / f"{h.name}.{os.getpid()}.tmp",
@@ -998,17 +1257,78 @@ def build(args, work, selected):
         os.replace(partial, gch)
         deps.write_text(fingerprint(files) + "\n" + "\n".join(files), encoding="utf-8")
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        list(ex.map(precompile, sorted(wanted)))
-
     cache = None if args.no_cache else ResultCache(pch_dir, args.cxx)
 
-    def compile_one(src, text, std, pch):
+    def compile_one(src, text, std, tpl, pch):
         cmd = [*flags(std), f"-I{pch_dir}", "-fsyntax-only"]
+        prepare = (lambda: precompile(tpl, std)) if pch else (lambda: None)
         if cache:
-            return cache.compile(cmd, src, text, pch)
+            return cache.compile(cmd, src, text, pch, stubs.get(pch), prepare)
+        prepare()
         src.write_text(text, encoding="utf-8")
         return subprocess.run([*cmd, str(src)], capture_output=True, text=True)
+
+    def run_one(src, text, std, tpl, pch):
+        """Compiles, links and runs `text`. The result's stdout is what the program printed."""
+        cmd = [*flags(std), f"-I{pch_dir}"]
+        exe = src.with_suffix("")
+
+        def execute(full):
+            c = subprocess.run([*full, "-o", str(exe)], capture_output=True, text=True)
+            if c.returncode != 0:
+                return subprocess.CompletedProcess(full, c.returncode, "", c.stderr)
+            try:
+                p = subprocess.run(
+                    [str(exe)],
+                    capture_output=True,
+                    text=True,
+                    timeout=RUN_TIMEOUT,
+                    cwd=work,
+                )
+            except subprocess.TimeoutExpired:
+                return subprocess.CompletedProcess(
+                    full, 1, "", f"did not finish in {RUN_TIMEOUT} s"
+                )
+            return subprocess.CompletedProcess(full, p.returncode, p.stdout, p.stderr)
+
+        prepare = (lambda: precompile(tpl, std)) if pch else (lambda: None)
+        if cache:
+            return cache.compile(cmd, src, text, pch, stubs.get(pch), prepare, execute)
+        prepare()
+        src.write_text(text, encoding="utf-8")
+        return execute([*cmd, str(src)])
+
+    def check_output(idx, s, ctx):
+        """Each trailing comment on a statement that prints has to be what it prints."""
+        expected = output_comments(s.lines)
+        if not expected:
+            return
+        lines = s.body().split("\n")
+        for i in expected:
+            lines[i] = marked(lines[i], i)
+        tpl = s.template
+        pch, prologue, pch_header = preamble.get((tpl, s.std), ("", "", None))
+        epilogue = templates[tpl].split("{{BODY}}", 1)[1] if tpl else ""
+        text, _ = render(
+            s, lines, s.placement, ctx, pch, prologue, epilogue, OUTPUT_RUNTIME
+        )
+        src = work / f"s{idx}_{tpl}_run.cpp"
+        r = run_one(src, text, s.std, tpl, pch_header)
+        if r.returncode != 0:
+            problems = [
+                (
+                    min(expected),
+                    f"the program fails, so its output can't be checked:\n{r.stderr}",
+                )
+            ]
+        else:
+            problems = output_problems(r.stdout, expected)
+        if problems:
+            s.output_failed = True
+            s.error_line = s.line + 1 + problems[0][0]
+            s.error = "\n".join(
+                f"line {s.line + 1 + i}: {message}" for i, message in problems
+            )
 
     def attempt(idx, s, tpl, placement, ctx, keep=()):
         where = (
@@ -1020,7 +1340,7 @@ def build(args, work, selected):
         text, linemap = render(
             s, s.body(keep).split("\n"), placement, ctx, pch, prologue, epilogue
         )
-        return src, linemap, compile_one(src, text, s.std, pch_header)
+        return src, linemap, compile_one(src, text, s.std, tpl, pch_header)
 
     def check_rejected(idx, s, ctx):
         """Each group of lines that must not compile, added back alone, has to be what fails."""
@@ -1105,6 +1425,8 @@ def build(args, work, selected):
                         check_rejected(idx, s, ctx or EMPTY)
                         if not s.placement:
                             s.error = s.error or failed_as_decl
+                if s.placement:
+                    check_output(idx, s, ctx or EMPTY)
                 return s
             attempts.append((r.stderr, src, linemap))
         # The first attempt is rarely the informative one: a declaration tried
@@ -1293,9 +1615,10 @@ def main():
         for i in sorted(s.setup)
     ]
 
-    ok = [r for r in results if r.placement]
+    ok = [r for r in results if r.placement and not r.output_failed]
     bad = sorted(
-        (r for r in results if not r.placement), key=lambda r: (r.origin, r.line)
+        (r for r in results if not r.placement or r.output_failed),
+        key=lambda r: (r.origin, r.line),
     )
     by_placement = {}
     for r in ok:
@@ -1341,7 +1664,10 @@ def main():
             print("\nreproduce one with:", repro(bad[0], args), "--report /dev/stdout")
     if args.summary and bad:
         with open(args.summary, "a", encoding="utf-8") as fh:
-            fh.write(f"## ❌ {len(bad)} documentation sample(s) do not compile\n\n")
+            fh.write(
+                f"## ❌ {len(bad)} documentation sample(s) do not compile, "
+                "or print something their comments don't show\n\n"
+            )
             for r in bad:
                 fh.write(
                     f"### `{r.origin}:{r.error_line}`\n\n```text\n{readable(r.error)}\n```\n\n"

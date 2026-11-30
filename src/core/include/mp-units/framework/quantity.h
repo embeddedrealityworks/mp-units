@@ -104,11 +104,20 @@ concept RepAssignableFrom =
      type_name<std::remove_cvref_t<Arg>>(), type_name<T>()));
 
 template<auto FromUnit, auto ToUnit, typename Rep>
-concept ImplicitScaling = ExplicitlyCastable<FromUnit, ToUnit, Rep> &&
+concept ImplicitScaling = UnitChangeCastable<FromUnit, ToUnit, Rep> &&
                           (mp_units::implicitly_scalable<FromUnit, Rep, ToUnit, Rep> ||
                            unsatisfied<"Scaling from '{}' to '{}' is truncating for '{}' representation type">(
                              unit_symbol(FromUnit), unit_symbol(ToUnit), type_name<Rep>()));
 
+// A change of unit and representation that keeps the quantity specification.
+template<auto FromUnit, typename FromRep, auto ToUnit, typename ToRep>
+concept ImplicitUnitChange = UnitChangeCastable<FromUnit, ToUnit, ToRep> &&
+                             (mp_units::implicitly_scalable<FromUnit, FromRep, ToUnit, ToRep> ||
+                              unsatisfied<"Conversion from '{}' as '{}' to '{}' as '{}' is truncating">(
+                                unit_symbol(FromUnit), type_name<FromRep>(), unit_symbol(ToUnit), type_name<ToRep>()));
+
+// A conversion that may change the quantity specification as well: the units' kinds have to relate
+// on their own, so that `rad/s` doesn't become `Hz` with the number kept.
 template<auto FromUnit, typename FromRep, auto ToUnit, typename ToRep>
 concept ImplicitConversion = ExplicitlyCastable<FromUnit, ToUnit, ToRep> &&
                              (mp_units::implicitly_scalable<FromUnit, FromRep, ToUnit, ToRep> ||
@@ -130,8 +139,9 @@ concept ScalarRepConvertible =
      type_name<Rep>(), type_name<T>()));
 
 template<auto R>
-concept UnitOne = Reference<MP_UNITS_NTTP_HACK(decltype(R))> &&
-                  (equivalent(get_unit(R), one) && detail::get_associated_quantity(get_unit(R)) == dimensionless);
+concept UnitOne =
+  Reference<MP_UNITS_NTTP_HACK(decltype(R))> &&
+  (mp_units::utility::equivalent(get_unit(R), one) && detail::get_associated_quantity(get_unit(R)) == dimensionless);
 
 template<auto R>
 concept ExplicitFromNumber =
@@ -205,9 +215,9 @@ template<Reference auto R, typename Res>
 
 // Quantities whose specifications have a common one, which is what adding, subtracting and comparing
 // them needs. Asked before the common reference is formed, so that `length + time` is reported in these
-// words rather than as an invalid call to `find_common_reference`. Only the two-quantity overloads of
-// the operators and `hypot` evaluate it, and only with operands that are the mistake, so the sentence
-// is not gated.
+// words rather than as an invalid call to `find_common_reference`. Only the operators on two quantities,
+// `fmod`, `remainder` and `hypot` evaluate it, and only with operands that are the mistake, so the
+// sentence is not gated.
 template<auto QS1, auto QS2>
 concept QuantitySpecsOfTheSameKind =
   have_common_quantity_spec(QS1, QS2) ||
@@ -340,8 +350,10 @@ template<typename Q1, typename Q2, typename Cmp>
 {
   using ct = std::common_type_t<Q1, Q2>;
   using ct_rep = value_type_t<typename ct::rep>;
-  constexpr UnitMagnitude auto lhs_m = get_canonical_unit(Q1::unit).mag / get_canonical_unit(ct::unit).mag;
-  constexpr UnitMagnitude auto rhs_m = get_canonical_unit(Q2::unit).mag / get_canonical_unit(ct::unit).mag;
+  constexpr UnitMagnitude auto lhs_m =
+    mp_units::detail::get_canonical_unit(Q1::unit).mag / mp_units::detail::get_canonical_unit(ct::unit).mag;
+  constexpr UnitMagnitude auto rhs_m =
+    mp_units::detail::get_canonical_unit(Q2::unit).mag / mp_units::detail::get_canonical_unit(ct::unit).mag;
   const auto& lhs_val = lhs.numerical_value_is_an_implementation_detail_;
   const auto& rhs_val = rhs.numerical_value_is_an_implementation_detail_;
   if constexpr (sizeof(ct_rep) < sizeof(int128_t)) {
@@ -376,8 +388,10 @@ template<typename Q1, typename Q2, typename Cmp>
     // widen to a double-width integer so the unit-ratio scaling can't overflow
     using wide_t = double_width_int_for_t<ct_rep>;
     if constexpr (!overflows_non_zero_common_values<wide_t>(Q1::unit, Q2::unit)) {
-      constexpr UnitMagnitude auto lhs_m = get_canonical_unit(Q1::unit).mag / get_canonical_unit(ct::unit).mag;
-      constexpr UnitMagnitude auto rhs_m = get_canonical_unit(Q2::unit).mag / get_canonical_unit(ct::unit).mag;
+      constexpr UnitMagnitude auto lhs_m =
+        mp_units::detail::get_canonical_unit(Q1::unit).mag / mp_units::detail::get_canonical_unit(ct::unit).mag;
+      constexpr UnitMagnitude auto rhs_m =
+        mp_units::detail::get_canonical_unit(Q2::unit).mag / mp_units::detail::get_canonical_unit(ct::unit).mag;
       return cmp(scale_by_magnitude<wide_t>(lhs_m, lhs.numerical_value_is_an_implementation_detail_),
                  scale_by_magnitude<wide_t>(rhs_m, rhs.numerical_value_is_an_implementation_detail_));
     } else {
@@ -608,7 +622,7 @@ struct quantity_iface {
         oss << +q.numerical_value_ref_in(q.unit);
       else
         oss << q.numerical_value_ref_in(q.unit);
-      if constexpr (space_before_unit_symbol<get_unit(R)>) oss << " ";
+      if constexpr (detail::space_before_unit_symbol_v<get_unit(R)>) oss << " ";
       oss << q.unit;
     });
   }
@@ -633,13 +647,10 @@ template<std::size_t, typename T>
 using component_element_type = T;
 
 // Every argument is implicitly convertible to the component quantity of its position. That single
-// rule is what makes a swapped pair of axis-typed arguments ill-formed, and it deliberately goes no
-// further: a quantity kind converts into every quantity of its hierarchy, so a unit-only argument
-// such as `30 * km / h` fits every position and any order of those compiles. Refusing one here would
-// make this the only place in the library that second-guesses that conversion, and reaching for a
-// kind quantity is the documented way to opt out of kind safety. The argument pack and the index pack
-// have equal length (guaranteed by the count check in `ComposableFrom`), so the fold expands them in
-// lockstep.
+// rule is what makes a swapped pair of axis-typed arguments ill-formed. Each declared axis is a kind
+// of its own, so a unit-only argument such as `30 * km / h` fits no position of a declared
+// decomposition. The argument pack and the index pack have equal length (guaranteed by the count
+// check in `ComposableFrom`), so the fold expands them in lockstep.
 template<auto R, typename Rep, typename... Qs, std::size_t... Idxs>
 [[nodiscard]] consteval bool axis_quantities_convertible(std::index_sequence<Idxs...>)
 {
@@ -754,9 +765,9 @@ public:
   // member types and values
   static constexpr Reference auto reference = R;
   static constexpr QuantitySpec auto quantity_spec = get_quantity_spec(reference);
-  // The member is read directly rather than through `get_dimension(quantity_spec)`: the same value, without one
+  // Read through `detail::dimension_of` rather than `get_dimension(quantity_spec)`: the same value, without one
   // accessor instantiation per quantity type.
-  static constexpr Dimension auto dimension = quantity_spec._dimension_;
+  static constexpr Dimension auto dimension = detail::dimension_of<MP_UNITS_NONCONST_TYPE(quantity_spec)>;
 #if !MP_UNITS_EAGER_STATIC_MEMBER_INIT_HACK
   // Deprecated in 2.6.0. Ill-formed for a quantity kind, which admits every character. Omitted on MSVC up to
   // 19.52 (see `MP_UNITS_EAGER_STATIC_MEMBER_INIT_HACK`).
@@ -792,13 +803,13 @@ public:
   [[nodiscard]] quantity() = default;
 
   template<Reference R2>
-    requires(equivalent(unit, get_unit(R2{})))
+    requires(mp_units::utility::equivalent(unit, get_unit(R2{})))
   [[nodiscard]] constexpr quantity(rep val, R2) : numerical_value_is_an_implementation_detail_(std::move(val))
   {
   }
 
   template<typename Value, Reference R2>
-    requires(equivalent(unit, get_unit(R2{}))) && (!detail::RepConstructibleFrom<rep, Value>)
+    requires(mp_units::utility::equivalent(unit, get_unit(R2{}))) && (!detail::RepConstructibleFrom<rep, Value>)
   constexpr quantity(Value val, R2)
 #if MP_UNITS_HAS_DELETED_FUNCTION_MESSAGE
     = delete ("Conversion is truncating");
@@ -807,7 +818,7 @@ public:
 #endif
 
   template<typename FwdValue, Reference R2>
-    requires(!equivalent(unit, get_unit(R2{}))) &&
+    requires(!mp_units::utility::equivalent(unit, get_unit(R2{}))) &&
             detail::QuantityConstructibleFrom<quantity, quantity<R2{}, std::remove_cvref_t<FwdValue>>>
   [[nodiscard]] constexpr quantity(FwdValue&& val, R2) :
       quantity(::mp_units::quantity{std::forward<FwdValue>(val), R2{}})
@@ -870,7 +881,8 @@ public:
   }
 
   template<auto R2, typename Rep2>
-    requires detail::QuantityConstructibleFrom<quantity, quantity<R2, Rep2>> && (equivalent(unit, get_unit(R2)))
+    requires detail::QuantityConstructibleFrom<quantity, quantity<R2, Rep2>> &&
+             (mp_units::utility::equivalent(unit, get_unit(R2)))
   // NOLINTNEXTLINE(google-explicit-constructor, hicpp-explicit-conversions)
   [[nodiscard]] constexpr explicit(!std::convertible_to<Rep2, rep> ||
                                    !mp_units::utility::implicitly_convertible(get_quantity_spec(R2), quantity_spec) ||
@@ -885,7 +897,8 @@ public:
   }
 
   template<auto R2, typename Rep2>
-    requires detail::QuantityConstructibleFrom<quantity, quantity<R2, Rep2>> && (!equivalent(unit, get_unit(R2)))
+    requires detail::QuantityConstructibleFrom<quantity, quantity<R2, Rep2>> &&
+             (!mp_units::utility::equivalent(unit, get_unit(R2)))
   // NOLINTNEXTLINE(google-explicit-constructor, hicpp-explicit-conversions)
   [[nodiscard]] constexpr explicit(!std::convertible_to<Rep2, rep> ||
                                    !mp_units::utility::implicitly_convertible(get_quantity_spec(R2), quantity_spec) ||
@@ -927,14 +940,14 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU>
-    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitConversion<unit, rep, ToU{}, ToRep>
+    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitUnitChange<unit, rep, ToU{}, ToRep>
   [[nodiscard]] constexpr QuantityOf<quantity_spec> auto in(ToU) const
   {
     return detail::sudo_cast<quantity<detail::make_reference(quantity_spec, ToU{}), ToRep>>(*this);
   }
 
   template<UnitOf<quantity_spec> ToU, detail::RoundingPolicy Policy>
-    requires detail::ExplicitlyCastable<unit, ToU{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
+    requires detail::UnitChangeCastable<unit, ToU{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
   [[nodiscard]] constexpr QuantityOf<quantity_spec> auto in(ToU, Policy policy) const
   {
     return value_cast<ToU{}>(*this, policy);
@@ -948,7 +961,7 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU, detail::RoundingPolicy Policy>
-    requires std::constructible_from<ToRep, rep> && detail::ExplicitlyCastable<unit, ToU{}, ToRep> &&
+    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, ToU{}, ToRep> &&
              detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
   [[nodiscard]] constexpr QuantityOf<quantity_spec> auto in(ToU, Policy policy) const
   {
@@ -956,7 +969,7 @@ public:
   }
 
   template<UnitOf<quantity_spec> ToU>
-    requires detail::ExplicitlyCastable<unit, ToU{}, rep>
+    requires detail::UnitChangeCastable<unit, ToU{}, rep>
   [[deprecated(
     "2.6.0: use `in(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr QuantityOf<quantity_spec> auto force_in(ToU) const
@@ -973,7 +986,7 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU>
-    requires std::constructible_from<ToRep, rep> && detail::ExplicitlyCastable<unit, ToU{}, rep>
+    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, ToU{}, rep>
   [[deprecated(
     "2.6.0: use `in<Rep>(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr QuantityOf<quantity_spec> auto force_in(ToU) const
@@ -1003,21 +1016,21 @@ public:
 
   // data access
   template<UnitOf<quantity_spec> U>
-    requires(equivalent(U{}, unit))
+    requires(mp_units::utility::equivalent(U{}, unit))
   [[nodiscard]] constexpr rep& numerical_value_ref_in(U) & noexcept
   {
     return numerical_value_is_an_implementation_detail_;
   }
 
   template<UnitOf<quantity_spec> U>
-    requires(equivalent(U{}, unit))
+    requires(mp_units::utility::equivalent(U{}, unit))
   [[nodiscard]] constexpr const rep& numerical_value_ref_in(U) const& noexcept
   {
     return numerical_value_is_an_implementation_detail_;
   }
 
   template<UnitOf<quantity_spec> U>
-    requires(equivalent(U{}, unit))
+    requires(mp_units::utility::equivalent(U{}, unit))
   constexpr const rep&& numerical_value_ref_in(U) const&& noexcept
 #if MP_UNITS_HAS_DELETED_FUNCTION_MESSAGE
     = delete ("Can't form a reference to a temporary");
@@ -1033,7 +1046,7 @@ public:
   }
 
   template<UnitOf<quantity_spec> U, detail::RoundingPolicy Policy>
-    requires detail::ExplicitlyCastable<unit, U{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
+    requires detail::UnitChangeCastable<unit, U{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U, Policy policy) const noexcept
   {
     return in(U{}, policy).numerical_value_is_an_implementation_detail_;
@@ -1042,14 +1055,14 @@ public:
   // Not `noexcept`, unlike the overloads above: converting to `ToRep` may throw, as a checked
   // representation does on overflow.
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> U>
-    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitConversion<unit, rep, U{}, ToRep>
+    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitUnitChange<unit, rep, U{}, ToRep>
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U) const
   {
     return in<ToRep>(U{}).numerical_value_is_an_implementation_detail_;
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> U, detail::RoundingPolicy Policy>
-    requires std::constructible_from<ToRep, rep> && detail::ExplicitlyCastable<unit, U{}, ToRep> &&
+    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, U{}, ToRep> &&
              detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U, Policy policy) const
   {
@@ -1057,7 +1070,7 @@ public:
   }
 
   template<UnitOf<quantity_spec> U>
-    requires detail::ExplicitlyCastable<unit, U{}, rep>
+    requires detail::UnitChangeCastable<unit, U{}, rep>
   [[deprecated(
     "2.6.0: use `numerical_value_in(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto force_numerical_value_in(U) const noexcept
@@ -1145,10 +1158,14 @@ public:
             }
   constexpr quantity& operator+=(const quantity<R2, Rep2>& other) &
   {
-    if constexpr (equivalent(unit, get_unit(R2)))
+    if constexpr (mp_units::utility::equivalent(unit, get_unit(R2)))
       numerical_value_is_an_implementation_detail_ += other.numerical_value_is_an_implementation_detail_;
-    else
+    else if constexpr (requires { other.in(unit); })
       numerical_value_is_an_implementation_detail_ += other.in(unit).numerical_value_is_an_implementation_detail_;
+    else
+      // the value scales to `unit` only in the representation of the left operand (`1. * km += 1 * m`)
+      numerical_value_is_an_implementation_detail_ +=
+        other.template in<rep>(unit).numerical_value_is_an_implementation_detail_;
     return *this;
   }
 
@@ -1159,10 +1176,14 @@ public:
             }
   constexpr quantity& operator-=(const quantity<R2, Rep2>& other) &
   {
-    if constexpr (equivalent(unit, get_unit(R2)))
+    if constexpr (mp_units::utility::equivalent(unit, get_unit(R2)))
       numerical_value_is_an_implementation_detail_ -= other.numerical_value_is_an_implementation_detail_;
-    else
+    else if constexpr (requires { other.in(unit); })
       numerical_value_is_an_implementation_detail_ -= other.in(unit).numerical_value_is_an_implementation_detail_;
+    else
+      // the value scales to `unit` only in the representation of the left operand (`1. * km -= 1 * m`)
+      numerical_value_is_an_implementation_detail_ -=
+        other.template in<rep>(unit).numerical_value_is_an_implementation_detail_;
     return *this;
   }
 
@@ -1175,7 +1196,7 @@ public:
   constexpr quantity& operator%=(const quantity<R2, Rep2>& other) &
   {
     MP_UNITS_PRECONDITION_DEBUG(other != mp_units::zero);
-    if constexpr (equivalent(unit, get_unit(R2)))
+    if constexpr (mp_units::utility::equivalent(unit, get_unit(R2)))
       numerical_value_is_an_implementation_detail_ %= other.numerical_value_is_an_implementation_detail_;
     else
       numerical_value_is_an_implementation_detail_ %= other.in(unit).numerical_value_is_an_implementation_detail_;
@@ -1517,7 +1538,7 @@ class MP_UNITS_STD_FMT::formatter<mp_units::quantity<Reference, Rep>, Char> {
     void on_number() { ctx.advance_to(f.rep_formatter_.format(q.numerical_value_ref_in(q.unit), ctx)); }
     void on_maybe_space()
     {
-      if constexpr (mp_units::space_before_unit_symbol<unit>) {
+      if constexpr (mp_units::detail::space_before_unit_symbol_v<unit>) {
         auto it = ctx.out();
         *it++ = ' ';
         ctx.advance_to(it);
@@ -1561,7 +1582,7 @@ class MP_UNITS_STD_FMT::formatter<mp_units::quantity<Reference, Rep>, Char> {
     }
     void on_maybe_space()
     {
-      if constexpr (mp_units::space_before_unit_symbol<unit>) *out++ = ' ';
+      if constexpr (mp_units::detail::space_before_unit_symbol_v<unit>) *out++ = ' ';
     }
     void on_unit()
     {

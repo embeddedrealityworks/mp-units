@@ -191,7 +191,7 @@ static_assert(5. * h / (120 * min) == 2.5 * one);
 
     **This is why we often prefer floating-point representation types when dealing with units.**
     Some popular physical units libraries even
-    [forbid integer division at all](https://aurora-opensource.github.io/au/main/troubleshooting/#integer-division-forbidden).
+    [refuse to divide two integer quantities unless their units are equivalent](https://aurora-opensource.github.io/au/main/troubleshooting/#integer-division-forbidden).
 
 
 ## Modulo
@@ -388,7 +388,6 @@ math functions taking quantities or quantity points as arguments. Those can be f
 _mp-units/math.h_ header file. Among others, we can find there the following:
 
 - `pow()`, `sqrt()`, `cbrt()`,
-- `exp()`,
 - `abs()`,
 - `epsilon()`,
 - `fma()`, `fmod()`, `remainder()`,
@@ -399,9 +398,11 @@ _mp-units/math.h_ header file. Among others, we can find there the following:
 - `sin()`, `cos()`, `tan()`,
 - `asin()`, `acos()`, `atan()`, `atan2()`.
 
-`floor()`, `ceil()`, and `round()` take a target unit as template argument and will round
-the quantity rsp. quantity point into that unit. In the integer case `round()` rounds to
-the even value as a tie breaker.
+`floor()`, `ceil()`, and `round()` take a target unit as a template argument and round a
+quantity or a quantity point to a whole number of that unit, for floating-point
+representation types too. `round()` breaks a tie towards the even value. A rounding policy
+passed to a conversion answers a different question, as
+[Value-truncating conversions](value_conversions.md#value-truncating-conversions) explains.
 
 In the library, we can also find _mp-units/utility/random.h_ header file with all the
 pseudo-random number generators working on quantity types.

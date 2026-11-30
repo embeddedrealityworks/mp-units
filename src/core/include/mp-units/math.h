@@ -174,6 +174,11 @@ template<auto R, typename Rep>
  *
  * @note Such an operation has sense only for a dimensionless quantity.
  *
+ * @deprecated The exponential of a number is a number. Call `exp` on the number in the unit
+ *             `one`, as in `using std::exp; exp(q.numerical_value_in(one))`, which also refuses
+ *             a quantity that has a dimension. Unlike this function, it accepts a subkind of
+ *             `dimensionless`, such as an angle.
+ *
  * @param q Quantity being the base of the operation
  * @return Quantity The value of the same quantity type
  */
@@ -182,14 +187,14 @@ template<ReferenceOf<dimensionless> auto R, typename Rep>
 #if MP_UNITS_HOSTED
            || requires(Rep v) { std::exp(v); }
 #endif
-[[nodiscard]] constexpr quantity<R, Rep> exp(const quantity<R, Rep>& q)
-  MP_UNITS_POST(r : detail::value_is_non_negative(r.numerical_value_ref_in(r.unit)))
+[[deprecated("2.6.0: Call `exp` on `q.numerical_value_in(one)` instead")]] [[nodiscard]] constexpr quantity<R, Rep> exp(
+  const quantity<R, Rep>& q) MP_UNITS_POST(r : detail::value_is_non_negative(r.numerical_value_ref_in(r.unit)))
 {
 #if MP_UNITS_HOSTED
   using std::exp;
 #endif
   const quantity<R, Rep> result = value_cast<get_unit(R)>(
-    quantity{static_cast<Rep>(exp(q.numerical_value_in(q.unit))), detail::clone_reference_with<one>(R)});
+    quantity{static_cast<Rep>(exp(q.numerical_value_in(one))), detail::clone_reference_with<one>(R)});
   MP_UNITS_POST_COMPAT(detail::value_is_non_negative(result.numerical_value_ref_in(result.unit)));
   return result;
 }
@@ -302,7 +307,8 @@ template<auto R, auto PO, typename Rep>
  */
 template<auto R, auto S, auto T, typename Rep1, typename Rep2, typename Rep3>
   requires detail::QuantitySpecsOfTheSameKind<get_quantity_spec(R) * get_quantity_spec(S), get_quantity_spec(T)> &&
-           (equivalent(get_unit(R) * get_unit(S), get_unit(T))) && requires(Rep1 v1, Rep2 v2, Rep3 v3) {
+           (mp_units::utility::equivalent(get_unit(R) * get_unit(S), get_unit(T))) &&
+           requires(Rep1 v1, Rep2 v2, Rep3 v3) {
              requires requires { fma(v1, v2, v3); }
 #if MP_UNITS_HOSTED
                         || requires { std::fma(v1, v2, v3); }
@@ -335,7 +341,8 @@ fma(const quantity<R, Rep1>& a, const quantity<S, Rep2>& x, const quantity<T, Re
  */
 template<auto R, auto S, auto T, auto Origin, typename Rep1, typename Rep2, typename Rep3>
   requires detail::QuantitySpecsOfTheSameKind<get_quantity_spec(R) * get_quantity_spec(S), get_quantity_spec(T)> &&
-           (equivalent(get_unit(R) * get_unit(S), get_unit(T))) && requires(Rep1 v1, Rep2 v2, Rep3 v3) {
+           (mp_units::utility::equivalent(get_unit(R) * get_unit(S), get_unit(T))) &&
+           requires(Rep1 v1, Rep2 v2, Rep3 v3) {
              requires requires { fma(v1, v2, v3); }
 #if MP_UNITS_HOSTED
                         || requires { std::fma(v1, v2, v3); }
@@ -666,14 +673,16 @@ hypot(const quantity<R1, Rep1>& x, const quantity<R2, Rep2>& y) noexcept
  *        without undue overflow or underflow at intermediate stages of the computation
  */
 template<auto R1, typename Rep1, auto R2, typename Rep2, auto R3, typename Rep3>
-  requires requires(Rep1 v1, Rep2 v2, Rep3 v3) {
-    mp_units::detail::find_common_reference(R1, R2, R3);
-    requires requires { hypot(v1, v2, v3); }
+  requires detail::QuantitiesOfTheSameKind<quantity<R1, Rep1>, quantity<R2, Rep2>> &&
+           detail::QuantitiesOfTheSameKind<quantity<R1, Rep1>, quantity<R3, Rep3>> &&
+           requires(Rep1 v1, Rep2 v2, Rep3 v3) {
+             mp_units::detail::find_common_reference(R1, R2, R3);
+             requires requires { hypot(v1, v2, v3); }
 #if MP_UNITS_HOSTED
-               || requires { std::hypot(v1, v2, v3); }
+                        || requires { std::hypot(v1, v2, v3); }
 #endif
-               ;
-  }
+                        ;
+           }
 [[nodiscard]] constexpr QuantityOf<decltype(std::declval<quantity<R1, Rep1>>() + std::declval<quantity<R2, Rep2>>() +
                                             std::declval<quantity<R3, Rep3>>())::quantity_spec> auto
 hypot(const quantity<R1, Rep1>& x, const quantity<R2, Rep2>& y, const quantity<R3, Rep3>& z) noexcept

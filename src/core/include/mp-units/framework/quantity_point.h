@@ -45,7 +45,9 @@ import std;
 #include <compare>  // IWYU pragma: export
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <type_traits>
+#include <utility>
 #if MP_UNITS_HAS_EXPECTED
 #include <expected>
 #endif
@@ -87,29 +89,415 @@ template<typename FwdQ, detail::PointOrigin PO, Quantity Q = std::remove_cvref_t
 // exactly. Feeding this into the common-unit machinery instead of the unit an origin happens to be
 // stored in produces the most efficient common unit for point differences (e.g. the offset of the
 // Celsius origin stored as `273150 mK` is re-expressed as `5463 (1/20 K)`, so that a temperature
-// point difference is no longer forced down to millikelvins). Displacements that are already an
-// integer number of the coherent unit are left untouched (e.g. a `42 m` origin offset stays `42 m`),
-// and so are those whose unit already is the coarsest one: a named unit reads better than the scaled
-// unit of the same magnitude (e.g. a `-27 cm` origin offset stays in `cm` rather than `(1/100 m)`).
+// point difference is no longer forced down to millikelvins). The displacement is re-expressed only when
+// that unit is an integer multiple greater than one of the unit it is stored in, so it is never finer than the
+// stored unit: a `3 km` origin offset stays `3 km`, a `-27 cm` one stays in `cm` rather than `(1/100 m)`
+// (a named unit reads better than the scaled unit of the same magnitude), and a `5 in` one stays in `in`
+// rather than becoming `127 mm`, which would make a difference of two inch points finer than an inch. An
+// irrational displacement has no such unit and is kept as stored.
 // The displacement between two origins is a compile-time constant, so it is passed as an NTTP.
 template<Quantity auto Q>
 [[nodiscard]] consteval Quantity auto coarsen_origin_displacement()
 {
   constexpr auto v = Q.numerical_value_in(Q.unit);
-  // A zero displacement has no magnitude to derive a unit from, and a non-integral value cannot seed
-  // a magnitude; in both cases keep the displacement as stored.
-  if constexpr (!std::integral<decltype(v)> || v == 0)
+  // A zero displacement has no magnitude to derive a unit from, and a non-integral value, or one whose absolute
+  // value leaves std::intmax_t, cannot seed a magnitude. Each is kept as stored.
+  if constexpr (!std::integral<decltype(v)>)
+    return Q;
+  else if constexpr (v == 0 || !std::in_range<std::intmax_t>(v) ||
+                     std::cmp_equal(v, std::numeric_limits<std::intmax_t>::min()))
     return Q;
   else {
-    constexpr auto canonical = get_canonical_unit(Q.unit);
-    constexpr auto value_in_coherent_unit = mag<detail::abs(v)> * canonical.mag;
-    constexpr Unit auto coarsest = pow<-1>(denominator(value_in_coherent_unit)) * canonical.reference_unit;
-    if constexpr (equivalent(coarsest, Q.unit))
+    constexpr auto canonical = mp_units::detail::get_canonical_unit(Q.unit);
+    constexpr auto value_in_coherent_unit = mag<detail::abs(static_cast<std::intmax_t>(v))> * canonical.mag;
+    // The coarsest unit computed below is used only when it is an integer multiple greater than one of the unit
+    // of `Q`: `(1/20 K)` is 50 `mK`, while `m` is no multiple of `km`, nor `mm` of `in`. For an irrational value
+    // (an origin stored in a unit scaled by pi) the product below is irrational, so neither it nor its inverse is
+    // an integer and the value is kept as stored.
+    if constexpr (is_integral(canonical.mag * denominator(value_in_coherent_unit)) ||
+                  !is_integral(pow<-1>(canonical.mag * denominator(value_in_coherent_unit))))
       return Q;
-    else
+    else {
+      constexpr Unit auto coarsest = pow<-1>(denominator(value_in_coherent_unit)) * canonical.reference_unit;
       return Q.in(coarsest, truncated);
+    }
   }
 }
+
+// `true` if `Anc` is `PO` or an origin that `PO` is defined relative to, directly or through others
+template<typename Anc, PointOrigin PO>
+[[nodiscard]] consteval bool is_origin_or_ancestor_of(PO)
+{
+  if constexpr (std::is_same_v<PO, Anc>)
+    return true;
+  else if constexpr (is_derived_from_specialization_of_v<PO, relative_point_origin>)
+    return is_origin_or_ancestor_of<Anc>(PO::_quantity_point_.point_origin);
+  else
+    return false;
+}
+
+// The nearest origin that `PO1` and `PO2` are, or are defined relative to, found by type. `void` when there
+// is none, as for two natural origins that only compare equal.
+template<PointOrigin PO1, PointOrigin PO2>
+[[nodiscard]] consteval auto nearest_common_origin(PO1, PO2)
+{
+  if constexpr (is_origin_or_ancestor_of<PO2>(PO1{}))
+    return std::type_identity<PO2>{};
+  else if constexpr (is_derived_from_specialization_of_v<PO2, relative_point_origin>)
+    return nearest_common_origin(PO1{}, PO2::_quantity_point_.point_origin);
+  else
+    return std::type_identity<void>{};
+}
+
+// The sum of the deltas that define `PO` relative to its ancestor `Anc`. Each is re-expressed in its origin
+// displacement unit before it is added, so that the sum is not computed in the finest unit on the path, where
+// a large integral offset could overflow.
+template<typename Anc, PointOrigin PO>
+[[nodiscard]] consteval Quantity auto offset_from_ancestor(PO)
+{
+  constexpr auto parent = PO::_quantity_point_.point_origin;
+  constexpr auto own = coarsen_origin_displacement<PO::_quantity_point_.delta_from(parent)>();
+  if constexpr (std::is_same_v<MP_UNITS_NONCONST_TYPE(parent), Anc>)
+    return own;
+  else
+    return own + offset_from_ancestor<Anc>(parent);
+}
+
+// An origin offset is a compile-time constant, and the library's arithmetic computes it in the common unit
+// of the deltas on the way, where an integral value can wrap even when the offset itself fits (`500'000'000 in
+// + 1 cm` is `1'270'000'001 cm`, but `63'500'000'050` of the `(1/5000 m)` that `in` and `cm` share). When
+// every delta holds an integer, the offset is computed exactly in std::intmax_t instead, and an
+// operation whose offset doesn't fit the type of its result is ill-formed.
+
+// The integral type other than `bool` that a representation type holds its values in: the type itself, or the
+// one a wrapper such as `constrained<int>` wraps and converts to. `void` for any other type, such as a
+// floating-point one or a vector of integers.
+template<typename Rep>
+[[nodiscard]] consteval auto exact_integer_type()
+{
+  if constexpr (std::integral<Rep> && !std::is_same_v<Rep, bool>)
+    return std::type_identity<Rep>{};
+  else if constexpr (requires { typename representation_underlying_type<Rep>::type; }) {
+    using underlying = representation_underlying_type<Rep>::type;
+    if constexpr (std::integral<underlying> && !std::is_same_v<underlying, bool> &&
+                  requires(const Rep& value) { static_cast<underlying>(value); })
+      return std::type_identity<underlying>{};
+    else
+      return std::type_identity<void>{};
+  } else
+    return std::type_identity<void>{};
+}
+
+template<typename Rep>
+using exact_integer_t = decltype(detail::exact_integer_type<std::remove_cv_t<Rep>>())::type;
+
+// A value computed exactly, or none when it is no whole number of the unit asked for or leaves
+// std::intmax_t. Not std::optional: MSVC rejects a call to a consteval function returning it from a
+// variable template initializer (C2440).
+struct exact_integer {
+  std::intmax_t value = 0;
+  bool exists = false;
+};
+
+[[nodiscard]] consteval exact_integer exact_add(exact_integer lhs, exact_integer rhs)
+{
+  if (!lhs.exists || !rhs.exists ||
+      (rhs.value > 0 && lhs.value > std::numeric_limits<std::intmax_t>::max() - rhs.value) ||
+      (rhs.value < 0 && lhs.value < std::numeric_limits<std::intmax_t>::min() - rhs.value))
+    return {};
+  return {lhs.value + rhs.value, true};
+}
+
+[[nodiscard]] consteval exact_integer exact_subtract(exact_integer lhs, exact_integer rhs)
+{
+  if (!lhs.exists || !rhs.exists ||
+      (rhs.value < 0 && lhs.value > std::numeric_limits<std::intmax_t>::max() + rhs.value) ||
+      (rhs.value > 0 && lhs.value < std::numeric_limits<std::intmax_t>::min() + rhs.value))
+    return {};
+  return {lhs.value - rhs.value, true};
+}
+
+// `value * factor` for a positive factor, or none when it leaves std::intmax_t
+[[nodiscard]] consteval exact_integer exact_scale(std::intmax_t value, std::intmax_t factor)
+{
+  if (value > std::numeric_limits<std::intmax_t>::max() / factor ||
+      value < std::numeric_limits<std::intmax_t>::min() / factor)
+    return {};
+  return {value * factor, true};
+}
+
+[[nodiscard]] consteval UnitMagnitude auto common_magnitude_of(UnitMagnitude auto first) { return first; }
+
+[[nodiscard]] consteval UnitMagnitude auto common_magnitude_of(UnitMagnitude auto first, UnitMagnitude auto second,
+                                                               UnitMagnitude auto... rest)
+{
+  return detail::common_magnitude_of(common_magnitude(first, second), rest...);
+}
+
+// The compile-time deltas on the way from an origin to its absolute origin
+template<Quantity auto... Qs>
+struct quantity_terms {};
+
+// The value of the delta Q as an integer number of the unit of magnitude M
+template<UnitMagnitude auto M, Quantity auto Q>
+[[nodiscard]] consteval exact_integer exact_value_in()
+{
+  using integer = exact_integer_t<typename decltype(Q)::rep>;
+  const integer value = static_cast<integer>(Q.numerical_value_in(Q.unit));
+  constexpr UnitMagnitude auto factor = mp_units::detail::get_canonical_unit(Q.unit).mag / M;
+  // a zero is zero in any unit, also in one in an irrational ratio to M (`0 deg` against `rad`)
+  if (value == 0) return {0, true};
+  if constexpr (!is_integral(factor))
+    return {};
+  else {
+    constexpr std::optional<std::uintmax_t> multiplier = try_get_value<std::uintmax_t>(factor);
+    if (!multiplier || !std::in_range<std::intmax_t>(*multiplier) || !std::in_range<std::intmax_t>(value)) return {};
+    return detail::exact_scale(static_cast<std::intmax_t>(value), static_cast<std::intmax_t>(*multiplier));
+  }
+}
+
+// `true` if every delta holds an integer (see exact_integer_type)
+template<typename Terms>
+constexpr bool integral_terms = false;
+
+template<Quantity auto... Qs>
+constexpr bool integral_terms<quantity_terms<Qs...>> =
+  (... && !std::is_void_v<exact_integer_t<typename decltype(Qs)::rep>>);
+
+// The sum of the deltas Pos minus the sum of the deltas Neg as an integer number of the unit of magnitude M,
+// or none when it is no whole number of that unit or a step leaves std::intmax_t
+template<UnitMagnitude auto M, Quantity auto... Pos, Quantity auto... Neg>
+[[nodiscard]] consteval exact_integer exact_sum_in(quantity_terms<Pos...>, quantity_terms<Neg...>)
+{
+  // every delta is a whole number of the magnitude they share with M, so the sum is formed there
+  constexpr UnitMagnitude auto common = detail::common_magnitude_of(
+    M, mp_units::detail::get_canonical_unit(Pos.unit).mag..., mp_units::detail::get_canonical_unit(Neg.unit).mag...);
+  exact_integer sum{0, true};
+  ((sum = detail::exact_add(sum, detail::exact_value_in<common, Pos>())), ...);
+  ((sum = detail::exact_subtract(sum, detail::exact_value_in<common, Neg>())), ...);
+  constexpr std::optional<std::uintmax_t> divisor = try_get_value<std::uintmax_t>(M / common);
+  if (!sum.exists || !divisor || !std::in_range<std::intmax_t>(*divisor) ||
+      sum.value % static_cast<std::intmax_t>(*divisor) != 0)
+    return {};
+  return {sum.value / static_cast<std::intmax_t>(*divisor), true};
+}
+
+// `true` if the compile-time offset Off is a whole number of the unit of Q that the representation type of Q
+// holds, or if either doesn't hold integers. An unsigned type that isn't promoted in arithmetic also
+// holds a negative offset whose magnitude it holds: adding it modulo 2^N gives what subtracting the magnitude
+// does, as `300 K` as `unsigned` minus `ice_point` shows.
+template<Quantity Q, Quantity auto Off>
+[[nodiscard]] consteval bool offset_fits_in()
+{
+  using integer = exact_integer_t<typename Q::rep>;
+  if constexpr (std::is_same_v<Q, MP_UNITS_NONCONST_TYPE(Off)> || std::is_void_v<integer> ||
+                std::is_void_v<exact_integer_t<typename MP_UNITS_NONCONST_TYPE(Off)::rep>>)
+    return true;
+  else {
+    const exact_integer value = detail::exact_sum_in<mp_units::detail::get_canonical_unit(Q::unit).mag>(
+      quantity_terms<Off>{}, quantity_terms<>{});
+    if constexpr (std::is_unsigned_v<integer> && std::is_same_v<decltype(integer{} + integer{}), integer>)
+      if (value.exists && value.value < 0 && value.value != std::numeric_limits<std::intmax_t>::min())
+        return std::in_range<integer>(-value.value);
+    return value.exists && std::in_range<integer>(value.value);
+  }
+}
+
+template<Quantity auto Q, Quantity auto... Qs>
+[[nodiscard]] consteval quantity_terms<Q, Qs...> prepend_term(quantity_terms<Qs...>)
+{
+  return {};
+}
+
+// The deltas from `PO` to its absolute origin
+template<PointOrigin PO>
+[[nodiscard]] consteval auto path_to_absolute(PO)
+{
+  if constexpr (is_derived_from_specialization_of_v<PO, absolute_point_origin>)
+    return quantity_terms<>{};
+  else {
+    constexpr auto parent = PO::_quantity_point_.point_origin;
+    return detail::prepend_term<PO::_quantity_point_.delta_from(parent)>(detail::path_to_absolute(parent));
+  }
+}
+
+// `true` if the offset between two origins of the same absolute origin is computed exactly
+template<PointOrigin PO1, PointOrigin PO2>
+constexpr bool exact_origin_offset = integral_terms<decltype(detail::path_to_absolute(PO1{}))> &&
+                                     integral_terms<decltype(detail::path_to_absolute(PO2{}))>;
+
+// The offset of `PO1` from `PO2` as an integer number of the unit of magnitude M (see exact_sum_in)
+template<UnitMagnitude auto M, PointOrigin PO1, PointOrigin PO2>
+[[nodiscard]] consteval exact_integer exact_origin_offset_in()
+{
+  return detail::exact_sum_in<M>(detail::path_to_absolute(PO1{}), detail::path_to_absolute(PO2{}));
+}
+
+// `-q`. For an unsigned representation type that isn't promoted in arithmetic it is spelled as a subtraction
+// from zero, which gives the same type and value, and which MSVC doesn't warn about (C4146).
+template<Quantity Q>
+[[nodiscard]] constexpr Quantity auto negated_quantity(const Q& q)
+{
+  if constexpr (std::is_unsigned_v<typename Q::rep> &&
+                std::is_same_v<decltype(typename Q::rep{} - typename Q::rep{}), typename Q::rep>)
+    return Q::zero() - q;
+  else
+    return -q;
+}
+
+// `true` if `PO` is defined directly relative to `Parent` with a delta that holds an integer. Their
+// offset is then that delta, or its negation, and no sum is formed.
+template<typename PO, typename Parent, bool = is_derived_from_specialization_of_v<PO, relative_point_origin>>
+constexpr bool integral_child_origin_of = false;
+
+template<typename PO, typename Parent>
+constexpr bool integral_child_origin_of<PO, Parent, true> =
+  std::is_same_v<MP_UNITS_NONCONST_TYPE(PO::_quantity_point_.point_origin), Parent> &&
+  !std::is_void_v<exact_integer_t<typename MP_UNITS_NONCONST_TYPE(PO::_quantity_point_)::rep>>;
+
+// The delta that `PO` stores from the origin it is defined relative to, in its origin displacement unit
+template<PointOrigin PO>
+constexpr Quantity auto stored_offset =
+  detail::coarsen_origin_displacement<PO::_quantity_point_.delta_from(PO::_quantity_point_.point_origin)>();
+
+// `true` if the stored offset of `PO`, negated when Negate is true, is within std::intmax_t and fits the
+// representation type the library gives it
+template<PointOrigin PO, bool Negate>
+[[nodiscard]] consteval bool stored_offset_representable()
+{
+  constexpr auto value = stored_offset<PO>.numerical_value_in(stored_offset<PO>.unit);
+  if constexpr (!std::in_range<std::intmax_t>(value))
+    return false;
+  else if constexpr (!Negate)
+    return true;
+  else if constexpr (std::cmp_equal(value, std::numeric_limits<std::intmax_t>::min()))
+    return false;
+  else
+    return std::in_range<exact_integer_t<typename decltype(detail::negated_quantity(stored_offset<PO>))::rep>>(
+      -static_cast<std::intmax_t>(value));
+}
+
+// The offset of `PO1` from `PO2` as the library's arithmetic computes it, before it is re-expressed in its
+// origin displacement unit. Two relative origins are measured along their definitions, from the nearest origin
+// they share, so that only the units the offsets on that path are stored in take part (`ice_point + 1 deg_F` is
+// `1 deg_F` from `ice_point`, not a value in the `mK` that `ice_point` is stored in). An absolute operand is that
+// origin, also when the deltas hold integers: the offset is then computed exactly (see origin_offset),
+// and only the type of this one is used.
+template<PointOrigin PO1, PointOrigin PO2>
+[[nodiscard]] constexpr Quantity auto raw_origin_offset()
+{
+  using common = decltype(detail::nearest_common_origin(PO1{}, PO2{}))::type;
+  if constexpr (!std::is_same_v<PO1, PO2> && !std::is_void_v<common> &&
+                ((is_derived_from_specialization_of_v<PO1, relative_point_origin> &&
+                  is_derived_from_specialization_of_v<PO2, relative_point_origin>) ||
+                 exact_origin_offset<PO1, PO2>)) {
+    if constexpr (std::is_same_v<PO1, common>)
+      return detail::negated_quantity(detail::offset_from_ancestor<common>(PO2{}));
+    else if constexpr (std::is_same_v<PO2, common>)
+      return detail::offset_from_ancestor<common>(PO1{});
+    else
+      return detail::offset_from_ancestor<common>(PO1{}) - detail::offset_from_ancestor<common>(PO2{});
+  } else if constexpr (is_derived_from_specialization_of_v<PO1, relative_point_origin> &&
+                       is_derived_from_specialization_of_v<PO2, relative_point_origin>)
+    return PO1::_quantity_point_ - PO2::_quantity_point_;
+  else if constexpr (is_derived_from_specialization_of_v<PO1, absolute_point_origin>)
+    return PO1{} - PO2::_quantity_point_;
+  else if constexpr (is_derived_from_specialization_of_v<PO2, absolute_point_origin>)
+    return PO1::_quantity_point_ - PO2{};
+  else
+    return PO1::_quantity_point_ - PO2::_quantity_point_;
+}
+
+// The exact offset of `PO1` from `PO2` as an integer number of the unit of Raw, the type of the raw offset
+template<PointOrigin PO1, PointOrigin PO2, Quantity Raw>
+constexpr exact_integer exact_raw_origin_offset =
+  detail::exact_origin_offset_in<mp_units::detail::get_canonical_unit(Raw::unit).mag, PO1, PO2>();
+
+// The exact offset re-expressed in its origin displacement unit, in std::intmax_t. Only valid when
+// exact_raw_origin_offset has a value.
+template<PointOrigin PO1, PointOrigin PO2, Quantity Raw>
+[[nodiscard]] consteval Quantity auto wide_origin_offset()
+{
+  constexpr exact_integer value = exact_raw_origin_offset<PO1, PO2, Raw>;
+  return detail::coarsen_origin_displacement<quantity<Raw::reference, std::intmax_t>{value.value, Raw::reference}>();
+}
+
+// `true` if `PO1 - PO2` is computed exactly and fits its representation type in its unit, or if it is not
+// computed exactly
+template<PointOrigin PO1, PointOrigin PO2>
+[[nodiscard]] consteval bool origin_offset_representable()
+{
+  if constexpr (integral_child_origin_of<PO1, PO2>)
+    return detail::stored_offset_representable<PO1, false>();
+  else if constexpr (integral_child_origin_of<PO2, PO1>)
+    return detail::stored_offset_representable<PO2, true>();
+  else {
+    using raw = decltype(detail::raw_origin_offset<PO1, PO2>());
+    if constexpr (!exact_origin_offset<PO1, PO2> || std::is_void_v<exact_integer_t<typename raw::rep>>)
+      return true;
+    else if constexpr (!exact_raw_origin_offset<PO1, PO2, raw>.exists)
+      return false;
+    else {
+      constexpr Quantity auto wide = detail::wide_origin_offset<PO1, PO2, raw>();
+      return std::in_range<exact_integer_t<typename raw::rep>>(wide.numerical_value_in(wide.unit));
+    }
+  }
+}
+
+// Not constexpr, so that reaching it in the computation of an origin offset is a compile-time error naming
+// the reason
+inline void origin_offset_does_not_fit() {}
+
+// `PO1 - PO2` in its origin displacement unit, computed exactly where every delta on the way holds a standard
+// integer. Only valid when origin_offset_representable.
+template<PointOrigin PO1, PointOrigin PO2>
+[[nodiscard]] consteval Quantity auto origin_offset()
+{
+  if constexpr (integral_child_origin_of<PO1, PO2>)
+    return stored_offset<PO1>;
+  else if constexpr (integral_child_origin_of<PO2, PO1>)
+    return detail::negated_quantity(stored_offset<PO2>);
+  else {
+    using raw = decltype(detail::raw_origin_offset<PO1, PO2>());
+    if constexpr (!exact_origin_offset<PO1, PO2> || std::is_void_v<exact_integer_t<typename raw::rep>>)
+      return detail::coarsen_origin_displacement<detail::raw_origin_offset<PO1, PO2>()>();
+    else {
+      if (!detail::origin_offset_representable<PO1, PO2>()) detail::origin_offset_does_not_fit();
+      constexpr Quantity auto wide = detail::wide_origin_offset<PO1, PO2, raw>();
+      using integer = exact_integer_t<typename raw::rep>;
+      return quantity<wide.reference, typename raw::rep>{
+        static_cast<typename raw::rep>(static_cast<integer>(wide.numerical_value_in(wide.unit))), wide.reference};
+    }
+  }
+}
+
+// The exact sign of the sum of the deltas Pos minus the sum of the deltas Neg, or none where it can't be
+// computed exactly
+template<Quantity auto... Pos, Quantity auto... Neg>
+[[nodiscard]] consteval exact_integer exact_difference_sign(quantity_terms<Pos...> pos, quantity_terms<Neg...> neg)
+{
+  if constexpr (sizeof...(Pos) + sizeof...(Neg) == 0)
+    return {0, true};
+  else {
+    const exact_integer difference = detail::exact_sum_in<detail::common_magnitude_of(
+      mp_units::detail::get_canonical_unit(Pos.unit).mag..., mp_units::detail::get_canonical_unit(Neg.unit).mag...)>(
+      pos, neg);
+    return {(difference.value > 0) - (difference.value < 0), difference.exists};
+  }
+}
+
+template<PointOrigin PO1, PointOrigin PO2>
+constexpr exact_integer exact_origin_sign =
+  detail::exact_difference_sign(detail::path_to_absolute(PO1{}), detail::path_to_absolute(PO2{}));
+
+// `true` if two origins of the same absolute origin are compared by their exact offset
+template<PointOrigin PO1, PointOrigin PO2>
+constexpr bool exact_origin_comparison = requires {
+  requires exact_origin_offset<PO1, PO2>;
+  requires same_absolute_point_origins(PO1{}, PO2{});
+  requires exact_origin_sign<PO1, PO2>.exists;
+};
+
 
 struct point_origin_interface {
   template<detail::PointOrigin PO>
@@ -143,18 +531,14 @@ struct point_origin_interface {
   template<detail::PointOrigin PO1, detail::SameAbsolutePointOriginAs<PO1{}> PO2>
     requires(PointOriginFor<PO2, get_quantity_spec(PO1{})> || PointOriginFor<PO1, get_quantity_spec(PO2{})>) &&
             (is_derived_from_specialization_of_v<PO1, relative_point_origin> ||
-             is_derived_from_specialization_of_v<PO2, relative_point_origin>)
+             is_derived_from_specialization_of_v<PO2, relative_point_origin>) &&
+            (detail::origin_offset_representable<PO1, PO2>() ||
+             detail::unsatisfied<"The offset of origin '{}' from '{}' overflows the '{}' representation type">(
+               type_name(PO1{}), type_name(PO2{}),
+               type_name<typename decltype(detail::raw_origin_offset<PO1, PO2>())::rep>()))
   [[nodiscard]] friend constexpr Quantity auto operator-(PO1, PO2)
   {
-    constexpr auto raw = [] {
-      if constexpr (is_derived_from_specialization_of_v<PO1, absolute_point_origin>)
-        return PO1{} - PO2::_quantity_point_;
-      else if constexpr (is_derived_from_specialization_of_v<PO2, absolute_point_origin>)
-        return PO1::_quantity_point_ - PO2{};
-      else
-        return PO1::_quantity_point_ - PO2::_quantity_point_;
-    }();
-    return detail::coarsen_origin_displacement<raw>();
+    return detail::origin_offset<PO1, PO2>();
   }
 
   template<detail::PointOrigin PO1, detail::PointOrigin PO2>
@@ -164,16 +548,36 @@ struct point_origin_interface {
                   is_derived_from_specialization_of_v<PO2, absolute_point_origin>)
       return std::is_same_v<PO1, PO2> ||
              (detail::is_natural_point_origin(po1) && detail::is_natural_point_origin(po2) &&
-              mp_units::interconvertible(get_quantity_spec(po1), get_quantity_spec(po2)));
+              mp_units::utility::interconvertible(get_quantity_spec(po1), get_quantity_spec(po2)));
+    else if constexpr (std::is_same_v<PO1, PO2>)
+      return true;
+    else if constexpr (detail::integral_child_origin_of<PO1, PO2>)
+      return PO1::_quantity_point_.delta_from(po2) == mp_units::zero;
+    else if constexpr (detail::integral_child_origin_of<PO2, PO1>)
+      return PO2::_quantity_point_.delta_from(po1) == mp_units::zero;
+    else if constexpr (detail::exact_origin_comparison<PO1, PO2>)
+      return detail::exact_origin_sign<PO1, PO2>.value == 0;
+    // Otherwise by their stored deltas. Where those don't compare either, because an offset on the way doesn't
+    // fit, the origins are unequal: a zero offset always fits.
     else if constexpr (is_derived_from_specialization_of_v<PO1, relative_point_origin> &&
-                       is_derived_from_specialization_of_v<PO2, relative_point_origin>)
-      return PO1::_quantity_point_ == PO2::_quantity_point_;
-    else if constexpr (is_derived_from_specialization_of_v<PO1, relative_point_origin>)
-      return detail::same_absolute_point_origins(po1, po2) &&
-             PO1::_quantity_point_.delta_from(PO1::_quantity_point_.absolute_point_origin) == mp_units::zero;
-    else if constexpr (is_derived_from_specialization_of_v<PO2, relative_point_origin>)
-      return detail::same_absolute_point_origins(po1, po2) &&
-             PO2::_quantity_point_.delta_from(PO2::_quantity_point_.absolute_point_origin) == mp_units::zero;
+                       is_derived_from_specialization_of_v<PO2, relative_point_origin>) {
+      if constexpr (requires { PO1::_quantity_point_ == PO2::_quantity_point_; })
+        return PO1::_quantity_point_ == PO2::_quantity_point_;
+      else
+        return false;
+    } else if constexpr (is_derived_from_specialization_of_v<PO1, relative_point_origin>) {
+      if constexpr (requires { PO1::_quantity_point_.delta_from(PO1::_quantity_point_.absolute_point_origin); })
+        return detail::same_absolute_point_origins(po1, po2) &&
+               PO1::_quantity_point_.delta_from(PO1::_quantity_point_.absolute_point_origin) == mp_units::zero;
+      else
+        return false;
+    } else if constexpr (is_derived_from_specialization_of_v<PO2, relative_point_origin>) {
+      if constexpr (requires { PO2::_quantity_point_.delta_from(PO2::_quantity_point_.absolute_point_origin); })
+        return detail::same_absolute_point_origins(po1, po2) &&
+               PO2::_quantity_point_.delta_from(PO2::_quantity_point_.absolute_point_origin) == mp_units::zero;
+      else
+        return false;
+    }
   }
 };
 
@@ -527,12 +931,7 @@ template<detail::PointOrigin PO>
 {
   static_assert(is_derived_from_specialization_of_v<PO, relative_point_origin>,
                 "bounds_offset requires a relative_point_origin with a bounds-owning ancestor");
-  constexpr auto parent_po = PO::_quantity_point_.point_origin;
-  constexpr auto off = offset_from_parent(PO{});
-  if constexpr (HasQuantityBounds<std::remove_cvref_t<decltype(parent_po)>>)
-    return off;
-  else
-    return off + bounds_offset(parent_po);
+  return PO{} - detail::bounds_po_for(PO{});
 }
 
 // True iff each bound of the policy is exact in V (see bound_exact_in).
@@ -569,7 +968,11 @@ template<detail::PointOrigin auto PO, Quantity Q>
     return policy_bounds_exact_in<Q>(PO._bounds_);
   else if constexpr (!any_ancestor_has_bounds(PO))
     return true;
+  else if constexpr (!requires { PO - bounds_po_for(PO); })
+    return false;
   else if constexpr (!requires { value_cast<Q::unit, typename Q::rep>(bounds_offset(PO)); })
+    return false;
+  else if constexpr (!treat_as_floating_point<typename Q::rep> && !offset_fits_in<Q, bounds_offset(PO)>())
     return false;
   else {
     constexpr auto bpo = bounds_po_for(PO);
@@ -776,6 +1179,28 @@ concept OriginRelatedTo =
                               unsatisfied<"A point measured from '{}' has no quantity from the unrelated origin '{}'">(
                                 type_name(PointPO), type_name(PO{})));
 
+// The offset between the origins `From` and `To` can be added to a quantity of type `Q`, and the type of the
+// sum holds it. The offset is converted to the unit of the sum at run time, so an offset that doesn't fit
+// there would be wrong for every value of `Q`, while an overflow of the value itself stays the caller's.
+template<typename Q, auto From, auto To>
+concept OriginOffsetAddableTo =
+  requires { From - To; } && requires(const Q& q) { q + (From - To); } &&
+  (offset_fits_in<decltype(std::declval<const Q&>() + (From - To)), From - To>() ||
+   unsatisfied<"The offset of origin '{}' from '{}', expressed in '{}', overflows the '{}' representation type">(
+     type_name(From), type_name(To), decltype(std::declval<const Q&>() + (From - To))::unit,
+     type_name<typename decltype(std::declval<const Q&>() + (From - To))::rep>()));
+
+// The origin that `qp - po` subtracts the point origin of `qp` from: `po` itself, or the absolute origin of
+// `qp` when `po` is an absolute origin
+template<auto PO1, PointOrigin PO2>
+[[nodiscard]] consteval PointOrigin auto subtracted_origin(PO2 po)
+{
+  if constexpr (is_derived_from_specialization_of_v<PO2, ::mp_units::absolute_point_origin>)
+    return detail::get_absolute_point_origin(PO1);
+  else
+    return po;
+}
+
 // Two points whose origins are measured from the same absolute origin, which is what their difference
 // and their comparison need. `QuantityPoint<QP2>` leads because `qp - origin` makes the
 // point-minus-point overload a candidate with the origin as `QP2`, and that is valid code.
@@ -836,7 +1261,10 @@ struct quantity_point_iface {
   template<auto R1, auto PO1, typename Rep1, PointsOfTheSameAbsoluteOrigin<quantity_point<R1, PO1, Rep1>> QP2>
   [[nodiscard]] friend constexpr Quantity auto operator-(const quantity_point<R1, PO1, Rep1>& lhs, const QP2& rhs)
     // TODO consider constraining it for both branches
-    requires requires { lhs.quantity_ref_from(PO1) - rhs.quantity_ref_from(QP2::point_origin); }
+    requires requires { lhs.quantity_ref_from(PO1) - rhs.quantity_ref_from(QP2::point_origin); } &&
+             ((PO1 == QP2::point_origin) ||
+              OriginOffsetAddableTo<decltype(lhs.quantity_ref_from(PO1) - rhs.quantity_ref_from(QP2::point_origin)),
+                                    PO1, QP2::point_origin>)
   {
     if constexpr (PO1 == QP2::point_origin)
       return lhs.quantity_ref_from(PO1) - rhs.quantity_ref_from(QP2::point_origin);
@@ -848,6 +1276,7 @@ struct quantity_point_iface {
   template<auto R1, auto PO1, typename Rep1, OriginRelatedTo<PO1> PO2>
     requires ReferenceOf<MP_UNITS_NTTP_HACK(decltype(R1)), get_quantity_spec(PO2{})>
   [[nodiscard]] friend constexpr Quantity auto operator-(const quantity_point<R1, PO1, Rep1>& qp, PO2 po)
+    requires(PO1 == PO2{}) || OriginOffsetAddableTo<quantity<R1, Rep1>, PO1, detail::subtracted_origin<PO1>(PO2{})>
   {
     if constexpr (PO1 == po)
       return qp.quantity_ref_from(PO1);
@@ -856,19 +1285,17 @@ struct quantity_point_iface {
         return qp.quantity_ref_from(PO1);
       else
         return qp.quantity_ref_from(PO1) + (PO1 - quantity_point<R1, PO1, Rep1>::absolute_point_origin);
-    } else {
-      if constexpr (PO1 == po._quantity_point_.point_origin)
-        return qp.quantity_ref_from(PO1) - po._quantity_point_.quantity_ref_from(po._quantity_point_.point_origin);
-      else
-        return qp.quantity_ref_from(PO1) - po._quantity_point_.quantity_ref_from(po._quantity_point_.point_origin) +
-               (PO1 - po._quantity_point_.point_origin);
-    }
+    } else
+      // add the displacement as `PO1 - po` gives it, not as `po` is stored, so that `qp - po` is `qp` minus the
+      // point at zero from `po`: `0 deg_F - ice_point` is `-160 (1/9 K)`, not a value in `(1/9000 K)`
+      return qp.quantity_ref_from(PO1) + (PO1 - po);
   }
 
   // operator- (po - qp)
   template<auto R2, auto PO2, typename Rep2, OriginRelatedTo<PO2> PO1>
     requires ReferenceOf<MP_UNITS_NTTP_HACK(decltype(R2)), get_quantity_spec(PO1{})>
   [[nodiscard]] friend constexpr Quantity auto operator-(PO1 po, const quantity_point<R2, PO2, Rep2>& qp)
+    requires requires { -(qp - po); }
   {
     return -(qp - po);
   }
@@ -1048,6 +1475,42 @@ template<detail::PointOrigin auto PO, Quantity Q, bool Lower>
   return limit;
 }
 
+// `type` is the delta of the point `QP` from the point origin `PO`, before it is converted to the
+// `quantity_type` of a point measured from `PO`. Measured from another origin, its unit, representation
+// type, and quantity specification are the common ones of `QP` and of the displacement of the origins.
+// `own_spec_type` is that delta as a quantity of the specification of `QP`: whether a point converts
+// implicitly depends on its own specification, not on the one the displacement brings in (a height measured
+// from an origin displaced by an altitude stays a height). Both are `void` when there is no such delta, as
+// some compilers (e.g. Clang 16) evaluate the `explicit` specifier of a converting constructor, which names
+// them, before its constraint.
+template<auto PO, typename QP>
+struct delta_from_origin_type {
+  using type = void;
+  using own_spec_type = void;
+};
+
+// The origins are compared only when they share an absolute point origin: comparing two relative origins
+// of different frames compares their points, which is ill-formed.
+template<auto PO, typename QP>
+concept PointOfTheSameFrameAs = QuantityPoint<QP> && (detail::same_absolute_point_origins(PO, QP::point_origin));
+
+template<auto PO, typename QP>
+  requires PointOfTheSameFrameAs<PO, QP> && (PO == QP::point_origin)
+struct delta_from_origin_type<PO, QP> {
+  using type = QP::quantity_type;
+  using own_spec_type = type;
+};
+
+template<auto PO, typename QP>
+  requires PointOfTheSameFrameAs<PO, QP> && (!(PO == QP::point_origin)) && requires(const QP& qp) { qp - PO; }
+struct delta_from_origin_type<PO, QP> {
+  using type = decltype(std::declval<const QP&>() - PO);
+  using own_spec_type = quantity<QP::quantity_spec[type::unit], typename type::rep>;
+};
+
+template<auto PO, typename QP>
+using delta_from_origin_t = delta_from_origin_type<PO, QP>::type;
+
 }  // namespace detail
 
 MP_UNITS_EXPORT_BEGIN
@@ -1082,9 +1545,9 @@ public:
   // member types and values
   static constexpr Reference auto reference = R;
   static constexpr QuantitySpec auto quantity_spec = get_quantity_spec(reference);
-  // The member is read directly rather than through `get_dimension(quantity_spec)`: the same value, without one
+  // Read through `detail::dimension_of` rather than `get_dimension(quantity_spec)`: the same value, without one
   // accessor instantiation per quantity point type.
-  static constexpr Dimension auto dimension = quantity_spec._dimension_;
+  static constexpr Dimension auto dimension = detail::dimension_of<MP_UNITS_NONCONST_TYPE(quantity_spec)>;
 #if !MP_UNITS_EAGER_STATIC_MEMBER_INIT_HACK
   // Deprecated in 2.6.0. Ill-formed for a point of a quantity kind, which admits every character. Omitted on
   // MSVC up to 19.52 (see `MP_UNITS_EAGER_STATIC_MEMBER_INIT_HACK`).
@@ -1304,9 +1767,10 @@ public:
   }
 
   template<QuantityPointOf<absolute_point_origin> QP>
-    requires std::constructible_from<quantity_type, typename QP::quantity_type>
+    requires std::constructible_from<quantity_type, detail::delta_from_origin_t<point_origin, QP>>
   // NOLINTNEXTLINE(google-explicit-constructor, hicpp-explicit-conversions)
-  [[nodiscard]] constexpr explicit(!std::convertible_to<typename QP::quantity_type, quantity_type>)
+  [[nodiscard]] constexpr explicit(
+    !std::convertible_to<typename detail::delta_from_origin_type<point_origin, QP>::own_spec_type, quantity_type>)
     quantity_point(const QP& qp)
       MP_UNITS_PRE_CONSTEVAL_HACK(detail::bounds_precondition<point_origin>(quantity_from_point(qp))) :
       quantity_from_origin_is_an_implementation_detail_(detail::enforce_bounds<point_origin>(quantity_from_point(qp)))
@@ -1348,6 +1812,7 @@ public:
   }
 
   template<detail::SameAbsolutePointOriginAs<absolute_point_origin> NewPO>
+    requires requires(const quantity_point qp) { qp - NewPO{}; }
   [[nodiscard]] constexpr QuantityPointOf<(NewPO{})> auto point_for(NewPO new_origin) const
   {
     if constexpr (std::is_same_v<NewPO, MP_UNITS_NONCONST_TYPE(point_origin)>)
@@ -1418,6 +1883,7 @@ public:
   }
 
   template<detail::PointsOfTheSameAbsoluteOrigin<quantity_point> QP>
+    requires requires(const quantity_point self, const QP& other) { self - other; }
   [[nodiscard]] constexpr Quantity auto delta_from(const QP& qp) const
   {
     return *this - qp;
@@ -1439,6 +1905,7 @@ public:
   }
 
   template<detail::PointsOfTheSameAbsoluteOrigin<quantity_point> QP>
+    requires requires(const quantity_point self, const QP& other) { self - other; }
   [[deprecated("2.6.0: Use `delta_from` instead")]] [[nodiscard]] constexpr Quantity auto quantity_from(
     const QP& qp) const
   {
@@ -1466,7 +1933,7 @@ public:
   }
 
   template<UnitOf<quantity_spec> U, detail::RoundingPolicy Policy>
-    requires(PO == default_point_origin(R)) && detail::ExplicitlyCastable<unit, U{}, rep> &&
+    requires(PO == default_point_origin(R)) && detail::UnitChangeCastable<unit, U{}, rep> &&
             detail::ValidRoundingPolicyFor<Policy, rep, rep>
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U, Policy policy) const noexcept
   {
@@ -1477,7 +1944,7 @@ public:
   // representation does on overflow.
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> U>
     requires(PO == default_point_origin(R)) && detail::RepConstructibleFrom<ToRep, rep> &&
-            detail::ImplicitConversion<unit, rep, U{}, ToRep>
+            detail::ImplicitUnitChange<unit, rep, U{}, ToRep>
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U) const
   {
     return in<ToRep>(U{}).delta_from_zero().numerical_value_in(U{});
@@ -1485,14 +1952,14 @@ public:
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> U, detail::RoundingPolicy Policy>
     requires(PO == default_point_origin(R)) && std::constructible_from<ToRep, rep> &&
-            detail::ExplicitlyCastable<unit, U{}, ToRep> && detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
+            detail::UnitChangeCastable<unit, U{}, ToRep> && detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U, Policy policy) const
   {
     return in<ToRep>(U{}, policy).delta_from_zero().numerical_value_in(U{});
   }
 
   template<UnitOf<quantity_spec> U>
-    requires(PO == default_point_origin(R)) && detail::ExplicitlyCastable<unit, U{}, rep>
+    requires(PO == default_point_origin(R)) && detail::UnitChangeCastable<unit, U{}, rep>
   [[deprecated(
     "2.6.0: use `numerical_value_in(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto force_numerical_value_in(U) const noexcept
@@ -1529,14 +1996,14 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU>
-    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitConversion<unit, rep, ToU{}, ToRep>
+    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitUnitChange<unit, rep, ToU{}, ToRep>
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU) const
   {
     return in_impl(ToU{}, [](const auto& q) { return q.template in<ToRep>(ToU{}); });
   }
 
   template<UnitOf<quantity_spec> ToU, detail::RoundingPolicy Policy>
-    requires detail::ExplicitlyCastable<unit, ToU{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
+    requires detail::UnitChangeCastable<unit, ToU{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU, Policy policy) const
   {
     return in_impl(ToU{}, [policy](const auto& q) { return q.in(ToU{}, policy); });
@@ -1550,7 +2017,7 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU, detail::RoundingPolicy Policy>
-    requires std::constructible_from<ToRep, rep> && detail::ExplicitlyCastable<unit, ToU{}, ToRep> &&
+    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, ToU{}, ToRep> &&
              detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU, Policy policy) const
   {
@@ -1558,7 +2025,7 @@ public:
   }
 
   template<UnitOf<quantity_spec> ToU>
-    requires detail::ExplicitlyCastable<unit, ToU{}, rep>
+    requires detail::UnitChangeCastable<unit, ToU{}, rep>
   [[deprecated(
     "2.6.0: use `in(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto force_in(ToU) const
@@ -1575,7 +2042,7 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU>
-    requires std::constructible_from<ToRep, rep> && detail::ExplicitlyCastable<unit, ToU{}, rep>
+    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, ToU{}, rep>
   [[deprecated(
     "2.6.0: use `in<Rep>(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto force_in(ToU) const

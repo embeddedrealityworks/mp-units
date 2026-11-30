@@ -142,7 +142,8 @@ $$V(t) = V_0 \cdot e^{-\frac{t}{RC}}$$
 
 ### Dimensional Analysis in Exponential Functions
 
-The library provides `exp()` that works with _dimensionless_ quantities:
+The exponential function takes a number, and `numerical_value_in(one)` gives the number of
+a _dimensionless_ quantity:
 
 ```cpp title="capacitor_time_curve.cpp"hl_lines="18"
 --8<-- "example/capacitor_time_curve.cpp:38:61"
@@ -152,7 +153,9 @@ The library provides `exp()` that works with _dimensionless_ quantities:
 
 1. **RC time constant**: `RR * CC` results in a _time_ quantity (Ω·F = s)
 2. **Dimensionless ratio**: `tt / (RR * CC)` divides _time_ by _time_ → _dimensionless_
-3. **Exponential function**: `exp()` accepts the _dimensionless_ quantity directly
+3. **Exponential function**: `numerical_value_in(one)` gives the number of the
+   _dimensionless_ ratio, and `std::exp` is computed on it. It doesn't compile for a
+   quantity that has a dimension
 4. **Dimension restoration**: Multiplying by `V0` gives the result being a _voltage_ quantity
 
 The library automatically verifies dimensional correctness at compile time, preventing
@@ -186,26 +189,29 @@ Time curve:
 - at 1 ms voltage is 3.180 V
 - at 2 ms voltage is 2.022 V
 - at 3 ms voltage is 1.286 V
-- at 4 ms voltage is 817.638 mV    ← Transition to millivolts
+- at 4 ms voltage is 817.638 mV
 - at 5 ms voltage is 519.946 mV
 ...
 - at 15 ms voltage is 5.623 mV
+...
 - at 18 ms voltage is 1.446 mV
-- at 19 ms voltage is 919.446 µV   ← Transition to microvolts
+- at 19 ms voltage is 919.446 µV
 - at 20 ms voltage is 584.688 µV
 ...
 - at 30 ms voltage is 6.323 µV
+...
 - at 34 ms voltage is 1.034 µV
-- at 35 ms voltage is 657.491 nV   ← Transition to nanovolts
+- at 35 ms voltage is 657.491 nV
 ...
 - at 45 ms voltage is 7.110 nV
+...
 - at 49 ms voltage is 1.163 nV
-- at 50 ms voltage is 739.358 pV   ← Transition to picovolts
+- at 50 ms voltage is 739.358 pV
 ```
 
-The output demonstrates seamless transitions between SI prefixes (V → mV → μV → nV → pV)
-as the voltage decays over 9 orders of magnitude, keeping values in a readable range
-throughout.
+The output demonstrates seamless transitions between SI prefixes (V → mV → μV → nV → pV,
+at 4, 19, 35 and 50 ms) as the voltage decays over 9 orders of magnitude, keeping values
+in a readable range throughout.
 
 ## Why This Matters
 
@@ -219,8 +225,8 @@ The library ensures dimensional correctness at compile time:
 // ✓ Correct: time/time is dimensionless
 QuantityOf<dimensionless> auto dimensionless_arg = -tt / (RR * CC);
 
-// ✗ Won't compile: can't take exp of a dimensional quantity
-// auto wrong = exp(-tt);  // ❌ exp requires dimensionless!
+// ✗ Won't compile: a time has no number in the unit `one`
+// auto wrong = std::exp((-tt).numerical_value_in(one));  // ❌ a duration has no value in one
 ```
 
 This prevents common physics/engineering errors where equations are dimensionally invalid.

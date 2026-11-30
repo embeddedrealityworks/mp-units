@@ -28,9 +28,11 @@
 #include <mp-units/systems/isq.h>
 #include <mp-units/systems/si.h>
 #include <mp-units/systems/usc.h>
+#include <mp-units/utility/constrained.h>
 #ifdef MP_UNITS_IMPORT_STD
 import std;
 #else
+#include <bit>
 #include <concepts>
 #include <cstdint>
 #include <limits>
@@ -1145,6 +1147,9 @@ static_assert([qp = mean_sea_level + 2.5 * m]() mutable { return qp += 3 * m; }(
 static_assert([qp = mean_sea_level + 123 * m]() mutable { return qp += 1 * km; }()
                 .delta_from(mean_sea_level)
                 .numerical_value_in(m) == 1123);
+static_assert([qp = mean_sea_level + 1. * km]() mutable { return qp += 500 * m; }()
+                .delta_from(mean_sea_level)
+                .numerical_value_in(km) == 1.5);
 static_assert([qp = mean_sea_level + 5.5 * m]() mutable { return qp -= 3 * m; }()
                 .delta_from(mean_sea_level)
                 .numerical_value_in(m) == 2.5);
@@ -1500,6 +1505,49 @@ static_assert(si::ice_point - si::absolute_zero == delta<si::milli<si::kelvin>>(
 static_assert((si::ice_point - si::absolute_zero).unit == mag_ratio<1, 20> * si::kelvin);
 static_assert((si::ice_point - si::absolute_zero).numerical_value_in(mag_ratio<1, 20> * si::kelvin) == 5463);
 static_assert((usc::fahrenheit_zero - si::ice_point).unit == mag_ratio<1, 9> * si::kelvin);
+// the differences of the zeros of the temperature scales use their most efficient units (#714), and a point
+// minus an origin is the same as the point minus the point at zero from that origin
+static_assert((point<deg_C>(0) - point<K>(0)).unit == mag_ratio<1, 20> * si::kelvin);
+static_assert((point<deg_C>(0) - point<K>(0)).numerical_value_in(mag_ratio<1, 20> * si::kelvin) == 5463);
+static_assert((point<deg_C>(0) - si::absolute_zero).unit == mag_ratio<1, 20> * si::kelvin);
+static_assert((point<deg_C>(0) - point<deg_F>(0)).unit == mag_ratio<1, 9> * si::kelvin);
+static_assert((point<deg_C>(0) - point<deg_F>(0)).numerical_value_in(mag_ratio<1, 9> * si::kelvin) == 160);
+static_assert((point<deg_C>(0) - usc::fahrenheit_zero).unit == mag_ratio<1, 9> * si::kelvin);
+static_assert((point<deg_F>(0) - point<K>(0)).unit == mag_ratio<1, 180> * si::kelvin);
+static_assert((point<deg_F>(0) - point<K>(0)).numerical_value_in(mag_ratio<1, 180> * si::kelvin) == 45967);
+static_assert((point<deg_F>(0) - si::absolute_zero).unit == mag_ratio<1, 180> * si::kelvin);
+static_assert((point<deg_F>(0) - point<deg_C>(0)).unit == mag_ratio<1, 9> * si::kelvin);
+static_assert((point<deg_F>(0) - si::ice_point).unit == mag_ratio<1, 9> * si::kelvin);
+static_assert((point<deg_F>(0) - si::ice_point).numerical_value_in(mag_ratio<1, 9> * si::kelvin) == -160);
+// an origin offset is measured along the definitions of the origins, from the nearest origin they share, so the
+// `mK` the ice point is stored in takes no part between two origins defined relative to it
+inline constexpr struct one_fahrenheit_up final : relative_point_origin<si::ice_point + delta<deg_F>(1)> {
+} one_fahrenheit_up;
+inline constexpr struct three_fahrenheit_up final : relative_point_origin<one_fahrenheit_up + delta<deg_F>(2)> {
+} three_fahrenheit_up;
+static_assert((one_fahrenheit_up - si::ice_point).unit == deg_F);
+static_assert((three_fahrenheit_up - si::ice_point).unit == deg_F);
+static_assert((three_fahrenheit_up - si::ice_point).numerical_value_in(deg_F) == 3);
+static_assert((three_fahrenheit_up - one_fahrenheit_up).unit == deg_F);
+static_assert(((si::ice_point + delta<deg_F>(10)) - one_fahrenheit_up).unit == deg_F);
+static_assert(((si::ice_point + delta<deg_F>(10)) - one_fahrenheit_up).numerical_value_in(deg_F) == 9);
+static_assert(((three_fahrenheit_up + delta<deg_F>(1)) - (one_fahrenheit_up + delta<deg_F>(1))).unit == deg_F);
+// each stored delta on the path is re-expressed before the deltas are added, so a large integral offset
+// is not summed in the finest unit on the path, where it would overflow
+inline constexpr struct hot_level final :
+    relative_point_origin<si::absolute_zero + delta<si::milli<si::kelvin>>(1'000'000'000)> {
+} hot_level;
+inline constexpr struct hot_fahrenheit_level final : relative_point_origin<hot_level + delta<deg_F>(1)> {
+} hot_fahrenheit_level;
+static_assert(utility::equivalent((hot_fahrenheit_level - si::absolute_zero).unit, mag_ratio<1, 9>* si::kelvin));
+static_assert((hot_fahrenheit_level - si::absolute_zero).numerical_value_in(mag_ratio<1, 9> * si::kelvin) == 9'000'005);
+// so a point measured from an origin relative to the ice point converts to a point of the ice point
+inline constexpr struct five_degrees final : relative_point_origin<point<deg_C>(5)> {
+} five_degrees;
+static_assert(((five_degrees + delta<deg_C>(20)) - si::ice_point).unit == deg_C);
+static_assert(std::convertible_to<quantity_point<deg_C, five_degrees, int>, quantity_point<deg_C, si::ice_point, int>>);
+static_assert(quantity_point<deg_C, si::ice_point, int>(five_degrees + delta<deg_C>(20)).delta_from_zero() ==
+              delta<deg_C>(25));
 // a displacement that is already an integer number of the coherent unit keeps that unit untouched
 static_assert(is_of_type<mean_sea_level - ground_level, quantity<isq::height[m], int>>);
 static_assert((mean_sea_level - ground_level).numerical_value_in(m) == -42);
@@ -1511,6 +1559,218 @@ static_assert(is_of_type<rhine_reference - mean_sea_level, quantity<si::centi<si
 static_assert((rhine_reference - mean_sea_level).numerical_value_in(cm) == -27);
 static_assert(((mean_sea_level + 330 * m) - (rhine_reference + 300 * m)).unit == si::centi<si::metre>);
 static_assert(((mean_sea_level + 330 * m) - (rhine_reference + 300 * m)).numerical_value_in(cm) == 3027);
+// a displacement stored in a unit coarser than the reference unit of its canonical form keeps it (`km`
+// rather than `m`, and `V` rather than the gram-based reference unit of a volt)
+inline constexpr struct three_km_level final : relative_point_origin<mean_sea_level + 3 * km> {
+} three_km_level;
+static_assert(is_of_type<three_km_level - mean_sea_level, quantity<si::kilo<si::metre>, int>>);
+static_assert((three_km_level - mean_sea_level).numerical_value_in(km) == 3);
+inline constexpr struct zero_potential final : absolute_point_origin<isq::electric_potential> {
+} zero_potential;
+inline constexpr struct five_volt_level final : relative_point_origin<zero_potential + 5 * V> {
+} five_volt_level;
+static_assert((five_volt_level - zero_potential).unit == V);
+static_assert((five_volt_level - zero_potential).numerical_value_in(V) == 5);
+// a point converts to a point of another origin only when its delta from that origin converts, and that
+// delta has the common unit and representation type of the point and of the displacement of the origins
+inline constexpr struct half_metre_level final : relative_point_origin<mean_sea_level + 0.5 * isq::height[m]> {
+} half_metre_level;
+static_assert(!std::constructible_from<quantity_point<isq::height[m], mean_sea_level, int>,
+                                       quantity_point<isq::height[m], half_metre_level, int>>);
+static_assert(std::convertible_to<quantity_point<isq::height[m], half_metre_level, int>,
+                                  quantity_point<isq::height[m], mean_sea_level, double>>);
+static_assert(!std::constructible_from<quantity_point<si::kelvin, si::absolute_zero, int>,
+                                       quantity_point<si::degree_Celsius, si::ice_point, int>>);
+static_assert(std::convertible_to<quantity_point<si::degree_Celsius, si::ice_point, int>,
+                                  quantity_point<si::kelvin, si::absolute_zero, double>>);
+// whether the conversion is implicit depends on the specification of the point, not of the displacement
+inline constexpr struct dead_sea_level final : relative_point_origin<mean_sea_level + (-430) * isq::altitude[m]> {
+} dead_sea_level;
+static_assert(std::convertible_to<quantity_point<isq::height[m], dead_sea_level, int>,
+                                  quantity_point<isq::height[m], mean_sea_level, int>>);
+static_assert(quantity_point<isq::height[m], mean_sea_level, int>(
+                quantity_point<isq::height[m], dead_sea_level, int>(500 * isq::height[m], dead_sea_level))
+                .delta_from(mean_sea_level) == 70 * isq::height[m]);
+// a displacement whose coarsest exact unit is not a multiple of its own unit keeps its own unit, so that a
+// difference of two inch points across it stays in inches (`127 mm` would make it `1/5000 m`)
+inline constexpr struct five_inch_level final : relative_point_origin<mean_sea_level + 5 * in> {
+} five_inch_level;
+static_assert((five_inch_level - mean_sea_level).unit == in);
+static_assert(((five_inch_level + 1 * in) - (mean_sea_level + 1 * in)).unit == in);
+static_assert(((five_inch_level + 1 * in) - (mean_sea_level + 1 * in)).numerical_value_in(in) == 5);
+// a displacement in a unit scaled by an irrational factor has no exact integral unit, so it is kept as stored
+inline constexpr struct zero_angle final : absolute_point_origin<isq::angular_measure> {
+} zero_angle;
+inline constexpr struct right_angle final : relative_point_origin<zero_angle + 90 * non_si::degree> {
+} right_angle;
+static_assert((right_angle - zero_angle).unit == non_si::degree);
+static_assert((right_angle - zero_angle).numerical_value_in(non_si::degree) == 90);
+// an origin offset is computed exactly: a value that its representation type can't hold makes the expression
+// ill-formed instead of wrapping, and one that it can hold is right even where a step of the library's
+// arithmetic would leave that type
+inline constexpr struct billion_inch_level final : relative_point_origin<mean_sea_level + 1'000'000'000 * in> {
+} billion_inch_level;
+inline constexpr struct billion_inch_cm_level final : relative_point_origin<billion_inch_level + 1 * cm> {
+} billion_inch_cm_level;
+inline constexpr struct half_billion_inch_level final : relative_point_origin<mean_sea_level + 500'000'000 * in> {
+} half_billion_inch_level;
+inline constexpr struct half_billion_inch_cm_level final : relative_point_origin<half_billion_inch_level + 1 * cm> {
+} half_billion_inch_cm_level;
+static_assert((billion_inch_level - mean_sea_level).numerical_value_in(in) == 1'000'000'000);
+template<auto Origin, auto OtherOrigin>
+concept unrepresentable_origin_offset_from = !requires { Origin - OtherOrigin; };
+template<auto Origin, auto OtherOrigin>
+concept unrepresentable_origin_offset = requires {
+  requires !requires { Origin - OtherOrigin; };
+  requires !requires { OtherOrigin - Origin; };
+};
+// `1'000'000'000 in + 1 cm` is `2'540'000'001 cm`
+static_assert(unrepresentable_origin_offset<billion_inch_cm_level, mean_sea_level>);
+// `500'000'000 in + 1 cm` is `1'270'000'001 cm`, although its value in the `1/5000 m` of `in` and `cm` is not an `int`
+static_assert(std::same_as<decltype(half_billion_inch_cm_level - mean_sea_level)::rep, int>);
+static_assert(utility::equivalent((half_billion_inch_cm_level - mean_sea_level).unit, cm));
+static_assert((half_billion_inch_cm_level - mean_sea_level).numerical_value_in(cm) == 1'270'000'001);
+static_assert((mean_sea_level - half_billion_inch_cm_level).numerical_value_in(cm) == -1'270'000'001);
+// the offset is converted to the unit of a point difference, whose representation type has to hold it there too
+inline constexpr struct two_thousand_km_level final : relative_point_origin<mean_sea_level + 2'000 * km> {
+} two_thousand_km_level;
+inline constexpr struct three_thousand_km_level final : relative_point_origin<mean_sea_level + 3'000 * km> {
+} three_thousand_km_level;
+static_assert((quantity_point<isq::altitude[mm], two_thousand_km_level, int>{} -
+               quantity_point<isq::altitude[mm], mean_sea_level, int>{})
+                .numerical_value_in(mm) == 2'000'000'000);
+static_assert((quantity_point<isq::altitude[m], three_thousand_km_level, int>{} -
+               quantity_point<isq::altitude[m], mean_sea_level, int>{})
+                .numerical_value_in(m) == 3'000'000);
+static_assert((quantity_point<isq::altitude[mm], three_thousand_km_level, std::int64_t>{} - mean_sea_level)
+                .numerical_value_in(mm) == 3'000'000'000);
+template<typename QP, auto OtherOrigin>
+concept unrepresentable_point_offset =
+  requires(const QP& qp, const quantity_point<QP::reference, OtherOrigin, typename QP::rep>& other) {
+    requires !requires { qp - other; };
+    requires !requires { other - qp; };
+    requires !requires { qp - OtherOrigin; };
+    requires !requires { OtherOrigin - qp; };
+    requires !requires { qp.delta_from(OtherOrigin); };
+    requires !requires { qp.delta_from(other); };
+    requires !requires { qp.point_for(OtherOrigin); };
+    requires !requires { qp == other; };
+    requires !std::constructible_from<quantity_point<QP::reference, OtherOrigin, typename QP::rep>, QP>;
+  };
+// `3'000 km` is `3'000'000'000 mm`
+static_assert(
+  unrepresentable_point_offset<quantity_point<isq::altitude[mm], three_thousand_km_level, int>, mean_sea_level>);
+static_assert(unrepresentable_point_offset<
+              quantity_point<isq::altitude[mm], three_thousand_km_level, utility::constrained<int>>, mean_sea_level>);
+// origins are compared by their exact offsets: `1 mm + 4'294'967 m` is `-295 mm` in a 32-bit `int` of `mm`
+inline constexpr struct one_mm_level final : relative_point_origin<mean_sea_level + 1 * mm> {
+} one_mm_level;
+inline constexpr struct four_thousand_km_level final : relative_point_origin<one_mm_level + 4'294'967 * m> {
+} four_thousand_km_level;
+inline constexpr struct below_sea_level final : relative_point_origin<mean_sea_level + (-295) * mm> {
+} below_sea_level;
+inline constexpr struct four_thousand_km_level_in_mm final :
+    relative_point_origin<mean_sea_level + std::int64_t{4'294'967'001} * mm> {
+} four_thousand_km_level_in_mm;
+static_assert(four_thousand_km_level != below_sea_level);
+static_assert(four_thousand_km_level == four_thousand_km_level_in_mm);
+// the deprecated `quantity_from` is constrained like `delta_from`
+MP_UNITS_DIAGNOSTIC_PUSH
+MP_UNITS_DIAGNOSTIC_IGNORE_DEPRECATED
+template<typename QP, auto OtherOrigin>
+concept unrepresentable_point_offset_from =
+  requires(const QP& qp, const quantity_point<QP::reference, OtherOrigin, typename QP::rep>& other) {
+    requires !requires { qp.quantity_from(other); };
+  };
+static_assert(
+  unrepresentable_point_offset_from<quantity_point<isq::altitude[mm], three_thousand_km_level, int>, mean_sea_level>);
+MP_UNITS_DIAGNOSTIC_POP
+// the exact sum is formed in the order of the deltas, so `5e18 m + 5e18 m - 5e18 m` is rejected although it is
+// `5e18 m`, and the origins still compare equal by their stored deltas
+inline constexpr struct far_below_level final :
+    relative_point_origin<mean_sea_level + std::int64_t{-5'000'000'000'000'000'000} * m> {
+} far_below_level;
+inline constexpr struct back_at_sea_level final :
+    relative_point_origin<far_below_level + std::int64_t{5'000'000'000'000'000'000} * m> {
+} back_at_sea_level;
+inline constexpr struct far_above_level final :
+    relative_point_origin<back_at_sea_level + std::int64_t{5'000'000'000'000'000'000} * m> {
+} far_above_level;
+inline constexpr struct far_above_level_direct final :
+    relative_point_origin<mean_sea_level + std::int64_t{5'000'000'000'000'000'000} * m> {
+} far_above_level_direct;
+static_assert(unrepresentable_origin_offset<far_above_level, mean_sea_level>);
+static_assert(far_above_level == far_above_level_direct);
+// origins whose offsets leave `std::intmax_t` are compared by their stored deltas
+inline constexpr struct beyond_intmax_level final :
+    relative_point_origin<mean_sea_level + std::uint64_t{10'000'000'000'000'000'000u} * m> {
+} beyond_intmax_level;
+inline constexpr struct beyond_intmax_level2 final :
+    relative_point_origin<mean_sea_level + std::uint64_t{10'000'000'000'000'000'000u} * m> {
+} beyond_intmax_level2;
+static_assert(beyond_intmax_level == beyond_intmax_level2);
+// a point difference whose offset leaves `std::intmax_t` is rejected by a constraint, not a hard error in `==`
+inline constexpr struct far_km_level final :
+    relative_point_origin<mean_sea_level + std::int64_t{10'000'000'000'000'000} * km> {
+} far_km_level;
+inline constexpr struct far_km_level_in_m final :
+    relative_point_origin<quantity_point<isq::altitude[m], far_km_level, std::int64_t>{std::int64_t{0} * m,
+                                                                                       far_km_level}> {
+} far_km_level_in_m;
+inline constexpr struct far_km_level_direct final :
+    relative_point_origin<mean_sea_level + std::int64_t{10'000'000'000'000'000} * km> {
+} far_km_level_direct;
+static_assert(unrepresentable_point_offset<quantity_point<isq::altitude[km], far_km_level_in_m, std::int64_t>,
+                                           far_km_level_direct>);
+// zero offsets are equal whatever the ratio of their units
+inline constexpr struct zero_degree_angle final :
+    relative_point_origin<quantity_point<isq::angular_measure[non_si::degree], zero_angle, int>{0 * non_si::degree,
+                                                                                                zero_angle}> {
+} zero_degree_angle;
+inline constexpr struct zero_radian_angle final :
+    relative_point_origin<quantity_point<isq::angular_measure[si::radian], zero_angle, int>{0 * si::radian,
+                                                                                            zero_angle}> {
+} zero_radian_angle;
+static_assert(zero_degree_angle == zero_radian_angle);
+// a negative offset doesn't fit an unsigned representation type
+inline constexpr struct ten_m_level final :
+    relative_point_origin<quantity_point<isq::altitude[m], mean_sea_level, unsigned>{10u * m, mean_sea_level}> {
+} ten_m_level;
+inline constexpr struct twenty_m_level final :
+    relative_point_origin<quantity_point<isq::altitude[m], mean_sea_level, unsigned>{20u * m, mean_sea_level}> {
+} twenty_m_level;
+static_assert((twenty_m_level - ten_m_level).numerical_value_in(m) == 10u);
+static_assert(unrepresentable_origin_offset_from<ten_m_level, twenty_m_level>);
+// an origin defined relative to another has the offset it stores, in its origin displacement unit, negated
+// there when subtracted, and a negation or a value that leaves `std::intmax_t` is rejected by the constraint
+inline constexpr struct lowest_mm_level final :
+    relative_point_origin<mean_sea_level + std::numeric_limits<int>::min() * mm> {
+} lowest_mm_level;
+static_assert(std::same_as<decltype(mean_sea_level - lowest_mm_level)::rep, int>);
+static_assert(utility::equivalent((mean_sea_level - lowest_mm_level).unit, mag_ratio<1, 125>* m));
+static_assert((mean_sea_level - lowest_mm_level).numerical_value_in(mag_ratio<1, 125> * m) == 1 << 28);
+inline constexpr struct lowest_m_level final :
+    relative_point_origin<mean_sea_level + std::numeric_limits<int>::min() * m> {
+} lowest_m_level;
+static_assert((lowest_m_level - mean_sea_level).numerical_value_in(m) == std::numeric_limits<int>::min());
+static_assert(unrepresentable_origin_offset_from<mean_sea_level, lowest_m_level>);
+inline constexpr struct beyond_intmax_child_level final :
+    relative_point_origin<mean_sea_level + (std::uint64_t{1} << 63) * m> {
+} beyond_intmax_child_level;
+static_assert(unrepresentable_origin_offset<beyond_intmax_child_level, mean_sea_level>);
+inline constexpr struct one_m_unsigned_level final : relative_point_origin<mean_sea_level + 1000u * mm> {
+} one_m_unsigned_level;
+static_assert(unrepresentable_origin_offset_from<mean_sea_level, one_m_unsigned_level>);
+// a floating-point delta compares the stored points, which round as the library's arithmetic does
+inline constexpr struct far_double_level final : relative_point_origin<mean_sea_level + 1e17 * m> {
+} far_double_level;
+inline constexpr struct far_double_level_plus_one final : relative_point_origin<far_double_level + 1. * m> {
+} far_double_level_plus_one;
+static_assert(far_double_level_plus_one == far_double_level);
+// a negated floating-point zero keeps its sign
+inline constexpr struct zero_double_level final : relative_point_origin<mean_sea_level + 0. * m> {
+} zero_double_level;
+static_assert(std::bit_cast<std::uint64_t>((mean_sea_level - zero_double_level).numerical_value_in(m)) >> 63 == 1);
 // a zero displacement between distinct origins has no magnitude to seed a unit, so it is left as stored
 static_assert(is_of_type<ground_level - same_ground_level1, quantity<isq::height[m], int>>);
 static_assert((ground_level - same_ground_level1).numerical_value_in(m) == 0);

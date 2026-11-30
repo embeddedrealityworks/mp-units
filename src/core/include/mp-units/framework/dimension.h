@@ -67,7 +67,20 @@ namespace detail {
 template<typename... Expr>
 struct derived_dimension_impl : expr_fractions<dimension_one, Expr...> {};
 
+#if MP_UNITS_HOSTED
+template<typename CharT, typename Traits, Dimension D>
+std::basic_ostream<CharT, Traits>& dimension_to_stream(std::basic_ostream<CharT, Traits>& os, D d);
+#endif
+
 struct dimension_interface {
+#if MP_UNITS_HOSTED
+  template<typename CharT, typename Traits, Dimension D>
+  friend std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, D d)
+  {
+    return detail::dimension_to_stream(os, d);
+  }
+#endif
+
   template<Dimension Lhs, Dimension Rhs>
   [[nodiscard]] friend consteval Dimension auto operator*(Lhs, Rhs)
   {
@@ -150,7 +163,7 @@ struct dimension_interface {
  */
 MP_UNITS_EXPORT template<symbol_text Symbol>
 struct base_dimension : detail::dimension_interface {
-  static constexpr auto _symbol_ = Symbol;  ///< Unique base dimension identifier
+  static constexpr decltype(Symbol) _symbol_ = Symbol;  ///< Unique base dimension identifier
 };
 
 /**
@@ -225,7 +238,7 @@ MP_UNITS_EXPORT_BEGIN
 MP_UNITS_DIAGNOSTIC_PUSH
 MP_UNITS_DIAGNOSTIC_IGNORE_DEPRECATED
 struct dimension_symbol_formatting {
-  MP_UNITS_DEPRECATED_MEMBER_HACK([[deprecated("2.5.0: Use `char_set` instead")]])
+  MP_UNITS_DEPRECATED_HACK([[deprecated("2.5.0: Use `char_set` instead")]])
   character_set encoding = character_set::unicode;
   character_set char_set = encoding;
 };
@@ -325,11 +338,11 @@ MP_UNITS_EXPORT template<dimension_symbol_formatting fmt = dimension_symbol_form
 
 #if MP_UNITS_HOSTED
 
-MP_UNITS_EXPORT template<typename CharT, typename Traits, Dimension D>
-std::basic_ostream<CharT, Traits>& operator<<(std::basic_ostream<CharT, Traits>& os, D d)
+template<typename CharT, typename Traits, Dimension D>
+std::basic_ostream<CharT, Traits>& detail::dimension_to_stream(std::basic_ostream<CharT, Traits>& os, D d)
 {
   return detail::to_stream(os, [&](std::basic_ostream<CharT, Traits>& oss) {
-    dimension_symbol_to<CharT>(std::ostream_iterator<CharT>(oss), d);
+    mp_units::dimension_symbol_to<CharT>(std::ostream_iterator<CharT>(oss), d);
   });
 }
 
