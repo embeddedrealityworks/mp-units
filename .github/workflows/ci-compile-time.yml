@@ -74,7 +74,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BENCH_REF: eb223dbb004195a7d9de10aecc484b2e6494add2 # mp-units-benchmarks, exact commit - never a branch
+  BENCH_REF: 898dffafd73fb514f0d449ac0b4a00aab9967346 # mp-units-benchmarks, exact commit - never a branch
   CLANG_VERSION: 23
   SLACK: 3 # per-workflow growth that blocks a change
   MEDIAN_ALARM: 2 # framework-wide median growth that blocks
@@ -103,12 +103,15 @@ jobs:
           ref: ${{ env.BENCH_REF }}
           path: benchmarks
       - name: Install Clang ${{ env.CLANG_VERSION }}
+        # a hung package mirror otherwise holds the runner until the job times out
+        timeout-minutes: 15
         shell: bash
         run: |
           wget https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh ${{ env.CLANG_VERSION }}
       - name: Install Libc++
+        timeout-minutes: 15
         shell: bash
         run: |
           sudo apt install -y libc++-${{ env.CLANG_VERSION }}-dev libc++abi-${{ env.CLANG_VERSION }}-dev libunwind-${{ env.CLANG_VERSION }}-dev

@@ -491,6 +491,13 @@ TEST_CASE("math operations", "[math]")
       REQUIRE(hypot(2 * isq::length[km], 6 * isq::length[km], 3000 * isq::length[m]) == 7000 * isq::length[m]);
       REQUIRE(hypot(2 * isq::length[km], 3000 * isq::length[m], 6 * isq::length[km]) == 7000 * isq::length[m]);
       REQUIRE(hypot(3000 * isq::length[m], 2 * isq::length[km], 6 * isq::length[km]) == 7000 * isq::length[m]);
+      // `km` strictly divides `2 km`, which is dropped before `2 km` and `3 m` could give way to `m`
+      using km_and_3_m =
+        decltype(hypot(1. * isq::length[km], 1. * isq::length[mag<2> * km], 1. * isq::length[mag<3> * m]));
+      STATIC_REQUIRE(std::is_same_v<decltype(hypot(1. * isq::length[mag<2> * km], 1. * isq::length[mag<3> * m],
+                                                   1. * isq::length[km])),
+                                    km_and_3_m>);
+      STATIC_REQUIRE(km_and_3_m::unit != si::metre);
     }
   }
 
@@ -763,6 +770,47 @@ TEST_CASE("math operations", "[math]")
 // `quantity` it is worse than it looks - `>=` rewrites to `(lhs <=> rhs) >= 0` and
 // `partial_ordering::unordered >= 0` is false too. These sections fail loudly when a predicate is
 // flipped.
+TEST_CASE("rounding a quantity point to a unit with another origin", "[math][round]")
+{
+  // 21.7 °C is 294.85 K, and the result is measured from the origin of the target unit
+  SECTION("a floating-point representation")
+  {
+    REQUIRE(floor<si::kelvin>(point<deg_C>(21.7)) == point<K>(294.));
+    REQUIRE(ceil<si::kelvin>(point<deg_C>(21.7)) == point<K>(295.));
+    REQUIRE(round<si::kelvin>(point<deg_C>(21.7)) == point<K>(295.));
+  }
+
+  SECTION("an integral representation")
+  {
+    REQUIRE(floor<si::kelvin>(point<deg_C>(21)) == point<K>(294));
+    REQUIRE(ceil<si::kelvin>(point<deg_C>(21)) == point<K>(295));
+  }
+}
+
+TEST_CASE("rounding a quantity point measured from a user-defined origin", "[math][round]")
+{
+  SECTION("a floating-point representation")
+  {
+    const quantity_point altitude = mean_sea_level + isq::altitude(1500.7 * m);
+    REQUIRE(floor<si::kilo<si::metre>>(altitude) == mean_sea_level + isq::altitude(1. * km));
+    REQUIRE(ceil<si::kilo<si::metre>>(altitude) == mean_sea_level + isq::altitude(2. * km));
+    REQUIRE(round<si::kilo<si::metre>>(altitude) == mean_sea_level + isq::altitude(2. * km));
+    // a tie goes to the even value
+    REQUIRE(round<si::kilo<si::metre>>(mean_sea_level + isq::altitude(2500. * m)) ==
+            mean_sea_level + isq::altitude(2. * km));
+  }
+
+  SECTION("an integral representation")
+  {
+    const quantity_point altitude = mean_sea_level + isq::altitude(1501 * m);
+    REQUIRE(floor<si::kilo<si::metre>>(altitude) == mean_sea_level + isq::altitude(1 * km));
+    REQUIRE(ceil<si::kilo<si::metre>>(altitude) == mean_sea_level + isq::altitude(2 * km));
+    REQUIRE(round<si::kilo<si::metre>>(altitude) == mean_sea_level + isq::altitude(2 * km));
+    REQUIRE(round<si::kilo<si::metre>>(mean_sea_level + isq::altitude(2500 * m)) ==
+            mean_sea_level + isq::altitude(2 * km));
+  }
+}
+
 TEST_CASE("'abs()' and 'sqrt()' postconditions accept what they must", "[math][nan]")
 {
   const auto nan = std::numeric_limits<double>::quiet_NaN();
@@ -771,7 +819,8 @@ TEST_CASE("'abs()' and 'sqrt()' postconditions accept what they must", "[math][n
 
   SECTION("a NaN propagates through sqrt") { REQUIRE(isnan(sqrt(nan * isq::area[m2]))); }
 
-  SECTION("sqrt of a negative gives a NaN rather than a violation") { REQUIRE(isnan(sqrt(-4.0 * isq::area[m2]))); }
+  // a negative argument violates the precondition, which reads `!(v < 0)`, so a NaN passes
+  SECTION("a NaN propagates through an even root") { REQUIRE(isnan(pow<1, 2>(nan * isq::area[m2]))); }
 
   // The predicate is made total through `detail::value_is_non_negative` rather than guarded at the
   // call site, because a declaration contract cannot be wrapped in `if constexpr`. A complex
@@ -813,6 +862,22 @@ TEST_CASE("'hypot()', 'pow()', and 'exp()' postconditions accept what they must"
     REQUIRE(isnan(pow<2>(nan * isq::length[m])));
     REQUIRE(isnan(pow<4, 2>(nan * isq::length[m])));
   }
+
+  SECTION("an odd root of a negative value is real")
+  {
+    const quantity cube_root = pow<1, 3>(-8.0 * isq::volume[m3]);
+    const quantity square_of_cube_root = pow<2, 3>(-8.0 * isq::volume[m3]);
+    const quantity inverse_cube_root = pow<-1, 3>(-8.0 * isq::volume[m3]);
+    const quantity unreduced = pow<2, 6>(-8.0 * isq::volume[m3]);
+    const quantity integral = pow<1, 3>(-8 * isq::volume[m3]);
+    REQUIRE_THAT(cube_root, AlmostEquals(-2.0 * isq::length[m]));
+    REQUIRE_THAT(square_of_cube_root, AlmostEquals(4.0 * isq::area[m2]));
+    REQUIRE_THAT(inverse_cube_root, AlmostEquals(-0.5 / isq::length[m]));
+    REQUIRE_THAT(unreduced, AlmostEquals(-2.0 * isq::length[m]));
+    REQUIRE(integral == -2 * isq::length[m]);
+  }
+
+  SECTION("a NaN propagates through an odd root") { REQUIRE(isnan(pow<1, 3>(nan * isq::volume[m3]))); }
 
   MP_UNITS_DIAGNOSTIC_PUSH
   MP_UNITS_DIAGNOSTIC_IGNORE_DEPRECATED

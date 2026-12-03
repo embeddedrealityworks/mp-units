@@ -53,6 +53,7 @@ add_mp_units_module(
         include/mp-units/bits/type_list.h
         include/mp-units/bits/unit_conversion_impl.h
         include/mp-units/bits/unit_magnitude.h
+        include/mp-units/bits/unit_magnitude_text.h
         include/mp-units/bits/unsatisfied.h
         include/mp-units/ext/algorithm.h
         include/mp-units/ext/contracts.h
@@ -171,13 +172,8 @@ if(MP_UNITS_BUILD_CXX_MODULES)
     endif()
 endif()
 
-if(CMAKE_CXX_MODULE_STD)
+if(MP_UNITS_BUILD_IMPORT_STD)
     target_compile_definitions(mp-units-core ${MP_UNITS_TARGET_SCOPE} MP_UNITS_IMPORT_STD)
-    # https://github.com/llvm/llvm-project/issues/75057
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 19)
-        target_compile_options(mp-units-core ${MP_UNITS_TARGET_SCOPE} -Wno-deprecated-declarations)
-    endif()
-
     # GCC + libstdc++ `import std;` bug: textually including a libstdc++ header that defines entities
     # also owned by `module std` *after* `import std;` is rejected as a redefinition (e.g.
     # <cstddef>'s `std::__byte_operand`, <cmath>, and on GCC 16 even <version>'s `std::__terminate`,

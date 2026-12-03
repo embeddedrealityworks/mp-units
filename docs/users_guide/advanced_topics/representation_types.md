@@ -694,7 +694,7 @@ quantity<si::metre, double>     qd  = 1.5 * m;
 quantity<si::metre, my_decimal> qdm = qd;       // ✅ Implicit (double fits in my_decimal)
 
 quantity<si::metre, my_decimal> qm  = my_decimal{1.5} * m;
-// quantity<si::metre, double> qdb = qm;        // ❌ requires value_cast
+// quantity<si::metre, double> qdb = qm;                       // ❌ requires value_cast
 quantity<si::metre, double>     qdb = value_cast<double>(qm);  // ✅ Explicit
 ```
 
@@ -846,12 +846,12 @@ does:
 ```cpp
 // snippet-template: none (pseudo-code: excerpt of a hidden friend of `utility::uncertain`, outside its class)
 [[nodiscard]] friend constexpr uncertain fold_conversion_uncertainty(const uncertain& val,
-                                                                     long double relative_uncertainty)
+                                                                     long double factor_uncertainty)
 {
   using std::hypot;
-  return uncertain(val.value(),
-                   static_cast<value_type>(hypot(static_cast<long double>(val.uncertainty()),
-                                                 static_cast<long double>(val.value()) * relative_uncertainty)));
+  return uncertain(val.central_value(),
+                   static_cast<value_type>(hypot(static_cast<long double>(val.standard_uncertainty()),
+                                                 static_cast<long double>(val.central_value()) * factor_uncertainty)));
 }
 ```
 
@@ -1029,8 +1029,7 @@ library respects that choice throughout unit conversion.
     The design preference order is therefore:
     **exact integer > exact rational > approximate irrational**.
 
-<!-- markdownlint-disable-next-line MD042 -->
-[](){ #why-widened-integers-for-the-rational-path }
+<a id="why-widened-integers-for-the-rational-path"></a>
 
 ??? question "Why widened integers for the rational path?"
 
@@ -1197,7 +1196,7 @@ examples.
 
 You usually do not need to wire up the customization points described above yourself for
 a mainstream third-party library. **mp-units** ships opt-in integration plugins — currently
-for [Eigen](https://eigen.tuxfamily.org), [GLM](https://github.com/g-truc/glm), and
+for [Eigen](https://libeigen.gitlab.io), [GLM](https://github.com/g-truc/glm), and
 [Blaze](https://bitbucket.org/blaze-lib/blaze) — so their vector and matrix types can be
 used **directly** as vector/tensor representations. The
 [Using a Linear Algebra Library](../../how_to_guides/integration/using_linear_algebra_libraries.md)

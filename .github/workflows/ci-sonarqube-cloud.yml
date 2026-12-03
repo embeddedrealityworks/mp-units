@@ -93,6 +93,8 @@ jobs:
             sonarqube-${{ matrix.config.os }}-
       - name: Install Clang
         if: matrix.config.compiler.type == 'CLANG'
+        # a hung package mirror otherwise holds the runner until the job times out
+        timeout-minutes: 15
         shell: bash
         working-directory: ${{ env.HOME }}
         run: |
@@ -102,6 +104,7 @@ jobs:
           sudo apt install -y clang-tools-${{ matrix.config.compiler.version }}
       - name: Install Libc++
         if: matrix.config.compiler.type == 'CLANG' && matrix.config.lib == 'libc++'
+        timeout-minutes: 15
         shell: bash
         run: |
           sudo apt install -y libc++-${{ matrix.config.compiler.version }}-dev libc++abi-${{ matrix.config.compiler.version }}-dev libunwind-${{ matrix.config.compiler.version }}-dev
@@ -143,6 +146,7 @@ jobs:
       - name: Install Conan dependencies
         shell: bash
         run: |
+          bash .github/scripts/retry_on_checksum.sh \
           conan install . -b missing -c tools.cmake.cmaketoolchain:generator="Ninja Multi-Config" \
                         -c user.mp-units.build:all=True -c user.mp-units.analyze:clang-tidy=False -c tools.build:skip_test=False \
                         '-o &:cxx_modules=${{ matrix.config.cxx_modules }}' -o '&:import_std=${{ env.import_std }}' -o '&:std_format=${{ env.std_format }}' -o '&:contracts=${{ matrix.contracts }}' ${{ matrix.config.conan_config }} \

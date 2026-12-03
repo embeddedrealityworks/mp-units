@@ -673,6 +673,60 @@ static_assert(!phasor_conversion_valid<rounded_down_t>);
 static_assert(!phasor_conversion_valid<rounded_up_t>);
 #endif
 
+// A representation type that scales itself through `operator*(T, UnitMagnitude)` is given no rounding
+// mode, so a unit conversion accepts only the truncation its own operator applies
+struct self_scaling_count {
+  // the arithmetic makes it a representation type, and only the constraints below look at it
+  std::int64_t count;
+  constexpr self_scaling_count() = default;
+  constexpr explicit self_scaling_count(std::int64_t value) : count(value) {}
+  constexpr self_scaling_count operator-() const { return self_scaling_count{-count}; }
+  [[maybe_unused]] friend constexpr self_scaling_count operator+(self_scaling_count lhs, self_scaling_count rhs)
+  {
+    return self_scaling_count{lhs.count + rhs.count};
+  }
+  [[maybe_unused]] friend constexpr self_scaling_count operator-(self_scaling_count lhs, self_scaling_count rhs)
+  {
+    return self_scaling_count{lhs.count - rhs.count};
+  }
+  [[maybe_unused]] friend constexpr self_scaling_count operator*(self_scaling_count lhs, self_scaling_count rhs)
+  {
+    return self_scaling_count{lhs.count * rhs.count};
+  }
+  [[maybe_unused]] friend constexpr self_scaling_count operator/(self_scaling_count lhs, self_scaling_count rhs)
+  {
+    return self_scaling_count{lhs.count / rhs.count};
+  }
+  [[maybe_unused]] friend constexpr auto operator<=>(self_scaling_count, self_scaling_count) = default;
+  template<UnitMagnitude M>
+  friend constexpr self_scaling_count operator*(self_scaling_count value, M)
+  {
+    return self_scaling_count{scale_by_magnitude<std::int64_t>(M{}, value.count)};
+  }
+};
+
+template<typename Rep>
+concept self_scaling_rounding_rejected = requires(quantity<m, Rep> qty) {
+  requires requires { value_cast<km>(qty); };
+  requires requires { value_cast<km>(qty, truncated); };
+  requires !requires { value_cast<km>(qty, rounded); };
+  requires !requires { qty.in(km, rounded_down); };
+  requires !requires { qty.numerical_value_in(km, rounded_up); };
+};
+static_assert(self_scaling_rounding_rejected<self_scaling_count>);
+
+#if MP_UNITS_HOSTED
+// An irrational factor scales a plain integer through a fixed-point approximation, so a vector of
+// integers, which has no single integer to scale, needs a floating-point element type for it
+inline constexpr struct pi_metre final : named_unit<"pi_m", pi * si::metre> {
+} pi_metre;
+
+template<typename Rep>
+concept irrationally_scalable = requires(quantity<isq::displacement[pi_metre], Rep> qty) { value_cast<m>(qty); };
+static_assert(irrationally_scalable<utility::cartesian_vector<double>>);
+static_assert(!irrationally_scalable<utility::cartesian_vector<int>>);
+#endif
+
 static_assert((15. * m).in(nm).numerical_value_in(m) == 15.);
 static_assert((15'000. * nm).in(m).numerical_value_in(nm) == 15'000.);
 
@@ -1534,6 +1588,12 @@ consteval bool invalid_arithmetic(Ts... ts)
 }
 static_assert(invalid_arithmetic(5 * isq::activity[Bq], 5 * isq::frequency[Hz]));
 static_assert(invalid_arithmetic(5 * isq::activity[Bq], 10 / (2 * isq::duration[s]), 5 * isq::frequency[Hz]));
+// a unit in between doesn't make hertz and becquerel meet: the sum keeps the frequency it measures
+static_assert(invalid_arithmetic(1. * (mag_ratio<1, 2> / s), 1. * Hz, 1. * Bq));
+static_assert(invalid_arithmetic(1. * Hz, 1. * (mag_ratio<1, 2> / s), 1. * Bq));
+static_assert(invalid_arithmetic(1. * Bq, 1. * (mag_ratio<1, 2> / s), 1. * Hz));
+static_assert(
+  is_of_type<1. * (mag_ratio<1, 2> / s) + 1. * Hz, quantity<kind_of<isq::frequency>[mag_ratio<1, 2> / s], double>>);
 
 // irrational conversion factors require floating point representation
 static_assert(invalid_arithmetic(1 * rad, 1 * deg));

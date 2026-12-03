@@ -85,13 +85,12 @@ class MPUnitsConan(ConanFile):
     # library does not compile as a module with the toolchain in use).
     _linear_algebra_libs = {
         "eigen": "eigen/5.0.1",
-        "glm": "glm/1.0.1",
+        "glm": "glm/1.0.3",
         "blaze": "blaze/3.8.2",
     }
     implements = ["auto_header_only"]
     exports = "LICENSE.md"
     exports_sources = (
-        "docs/*",
         "src/*",
         "test/*",
         "cmake/*",
@@ -129,7 +128,7 @@ class MPUnitsConan(ConanFile):
                 "min_cppstd": "23",
                 "compiler": {
                     "gcc": "15",
-                    "clang": "18",
+                    "clang": "20",
                     "apple-clang": "",
                     "msvc": "195",
                 },
@@ -238,19 +237,18 @@ class MPUnitsConan(ConanFile):
     def requirements(self):
         if not self.options.freestanding:
             if self.options.contracts == "gsl-lite":
-                self.requires("gsl-lite/1.0.1", transitive_headers=True)
+                self.requires("gsl-lite/1.1.0", transitive_headers=True)
             elif self.options.contracts == "ms-gsl":
-                self.requires("ms-gsl/4.2.0", transitive_headers=True)
+                self.requires("ms-gsl/5.0.1", transitive_headers=True)
             if not self.options.std_format:
-                self.requires("fmt/12.2.0", transitive_headers=True)
+                self.requires("fmt/12.2.1", transitive_headers=True)
 
     def build_requirements(self):
-        # CMake 4.5.0 breaks `import std` and the C++ module std targets with Clang; lift the pin once CMake fixes it
-        self.tool_requires("cmake/[>=4.4.0 <4.5]")
+        self.tool_requires("cmake/[>=4.4.0 <5]")
         if self.options.freestanding:
             return
         if self._build_all:
-            self.test_requires("catch2/3.11.0")
+            self.test_requires("catch2/3.16.1")
         # Make the linear algebra libraries available in the BUILD context
         # A consumer that later uses an integration pulls its library in via
         # `find_package(mp-units-integrations-<lib>)`, not via mp-units itself.
@@ -275,6 +273,8 @@ class MPUnitsConan(ConanFile):
         for key, value in self._option_feature_map.items():
             if self.options.get_safe(key) == True:
                 self._check_feature_supported(key, value)
+        if self.options.import_std:
+            self._check_feature_supported("import_std", "import_std")
         if self.options.contracts == "std":
             self._check_feature_supported("contracts", "std_contracts")
         # third-party contract libraries require a hosted implementation; C++26 contracts
@@ -330,9 +330,10 @@ class MPUnitsConan(ConanFile):
         tc.cache_variables["MP_UNITS_BUILD_CXX_MODULES"] = opt.cxx_modules
         if opt.cxx_modules or opt.import_std:
             tc.cache_variables["CMAKE_CXX_SCAN_FOR_MODULES"] = True
-        if opt.import_std:
+        tc.cache_variables["MP_UNITS_BUILD_IMPORT_STD"] = opt.import_std
+        if opt.import_std and self.dependencies.build["cmake"].ref.version < "4.5":
+            # `import std;` is experimental before CMake 4.5 (see `Help/dev/experimental.rst`)
             tc.cache_variables["CMAKE_CXX_MODULE_STD"] = True
-            # Current experimental support according to `Help/dev/experimental.rst`
             tc.cache_variables["CMAKE_EXPERIMENTAL_CXX_IMPORT_STD"] = (
                 "f35a9ac6-8463-4d38-8eec-5d6008153e7d"
             )
@@ -448,10 +449,6 @@ class MPUnitsConan(ConanFile):
             # handle import std
             if self.options.import_std:
                 self.cpp_info.components["core"].defines.append("MP_UNITS_IMPORT_STD")
-                if compiler == "clang" and Version(compiler.version) < 19:
-                    self.cpp_info.components["core"].cxxflags.append(
-                        "-Wno-deprecated-declarations"
-                    )
                 # Ship the import-std-setup.cmake snippet that escalates the
                 # compiler-specific flags needed for `import std;` to project-wide
                 # compile options, so CMake's implicit std module BMI is built

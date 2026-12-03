@@ -33,7 +33,7 @@ class TestPackageConan(ConanFile):
     generators = "CMakeDeps"
 
     # backing libraries exercised by the linear algebra integration consumers
-    _linear_algebra_libs = ["eigen/5.0.1", "glm/1.0.1", "blaze/3.8.2"]
+    _linear_algebra_libs = ["eigen/5.0.1", "glm/1.0.3", "blaze/3.8.2"]
 
     def requirements(self):
         self.requires(self.tested_reference_str)
@@ -41,8 +41,7 @@ class TestPackageConan(ConanFile):
             self.requires(ref)
 
     def build_requirements(self):
-        # CMake 4.5.0 breaks `import std` and the C++ module std targets with Clang; lift the pin once CMake fixes it
-        self.tool_requires("cmake/[>=4.4.0 <4.5]")
+        self.tool_requires("cmake/[>=4.4.0 <5]")
 
     def layout(self):
         cmake_layout(self)
@@ -62,9 +61,10 @@ class TestPackageConan(ConanFile):
             tc.cache_variables["CMAKE_CONFIGURATION_TYPES"] = str(
                 self.settings.build_type
             )
-        if opt.import_std:
+        tc.cache_variables["MP_UNITS_BUILD_IMPORT_STD"] = opt.import_std
+        if opt.import_std and self.dependencies.build["cmake"].ref.version < "4.5":
+            # `import std;` is experimental before CMake 4.5 (see `Help/dev/experimental.rst`)
             tc.cache_variables["CMAKE_CXX_MODULE_STD"] = True
-            # Current experimental support according to `Help/dev/experimental.rst`
             tc.cache_variables["CMAKE_EXPERIMENTAL_CXX_IMPORT_STD"] = (
                 "f35a9ac6-8463-4d38-8eec-5d6008153e7d"
             )

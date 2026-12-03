@@ -250,7 +250,9 @@ template<UnitMagnitude auto M, Quantity auto Q>
   if constexpr (!is_integral(factor))
     return {};
   else {
-    constexpr std::optional<std::uintmax_t> multiplier = try_get_value<std::uintmax_t>(factor);
+    // declared `auto` because a type that depends on no template parameter is instantiated where the template is
+    // defined, which every translation unit that includes the framework pays for
+    constexpr auto multiplier = try_get_value<std::uintmax_t>(factor);
     if (!multiplier || !std::in_range<std::intmax_t>(*multiplier) || !std::in_range<std::intmax_t>(value)) return {};
     return detail::exact_scale(static_cast<std::intmax_t>(value), static_cast<std::intmax_t>(*multiplier));
   }
@@ -275,7 +277,7 @@ template<UnitMagnitude auto M, Quantity auto... Pos, Quantity auto... Neg>
   exact_integer sum{0, true};
   ((sum = detail::exact_add(sum, detail::exact_value_in<common, Pos>())), ...);
   ((sum = detail::exact_subtract(sum, detail::exact_value_in<common, Neg>())), ...);
-  constexpr std::optional<std::uintmax_t> divisor = try_get_value<std::uintmax_t>(M / common);
+  constexpr auto divisor = try_get_value<std::uintmax_t>(M / common);
   if (!sum.exists || !divisor || !std::in_range<std::intmax_t>(*divisor) ||
       sum.value % static_cast<std::intmax_t>(*divisor) != 0)
     return {};
@@ -500,6 +502,30 @@ constexpr bool exact_origin_comparison = requires {
 
 
 struct point_origin_interface {
+  /**
+   * Returns the quantity specification of a point origin
+   *
+   * It is the quantity specification that the origin is defined with. Generic code that gets an
+   * origin uses it to build points of that quantity, where a plain `metres * m` would give a point
+   * of any length:
+   *
+   * @code{.cpp}
+   * inline constexpr struct mean_sea_level final : absolute_point_origin<isq::altitude> {} mean_sea_level;
+   *
+   * // a CSV column stores raw numbers measured from the origin it is configured with
+   * template<auto Origin, Unit auto U>
+   * QuantityPoint auto parse_cell(double value)
+   * {
+   *   return Origin + get_quantity_spec(Origin)(value * U);
+   * }
+   *
+   * QuantityPointOf<isq::altitude> auto summit = parse_cell<mean_sea_level, m>(8848.86);
+   * @endcode
+   *
+   * @param po the point origin
+   *
+   * @tparam PO the type of the point origin
+   */
   template<detail::PointOrigin PO>
   [[nodiscard]] friend consteval QuantitySpec auto get_quantity_spec(PO po)
   {
@@ -732,6 +758,39 @@ constexpr bool is_specialization_of_natural_point_origin<natural_point_origin_<Q
 }  // namespace detail
 
 
+/**
+ * Returns the origin of a quantity point that names none
+ *
+ * If the unit of `R` defines an origin, as the degree Celsius does with the ice point, the
+ * function returns it. Otherwise, it returns @ref natural_point_origin of the quantity. A
+ * `quantity_point` without an origin argument and a point created with @ref point are measured
+ * from the result.
+ *
+ * The origin comes before the representation type in the template parameters of
+ * `quantity_point`, so a point type with a representation other than `double` has to name an
+ * origin. This function names the default one:
+ *
+ * @code{.cpp}
+ * using sensor_reading = quantity_point<deg_C, default_point_origin(deg_C), std::int16_t>;
+ * sensor_reading reading = point<deg_C>(std::int16_t{21});
+ * @endcode
+ *
+ * Code that doesn't use custom point origins but often needs another representation type can
+ * wrap this in an alias template:
+ *
+ * @code{.cpp}
+ * template<Reference auto R, RepresentationOf<get_quantity_spec(R)> Rep>
+ * using point_with_rep = quantity_point<R, default_point_origin(R), Rep>;
+ *
+ * point_with_rep<deg_C, std::int16_t> reading = point<deg_C>(std::int16_t{21});
+ * point_with_rep<m, int> mark = point<m>(5);
+ * @endcode
+ *
+ * @tparam R the type of the reference
+ *
+ * @see @ref natural_point_origin for the origin at the zero of a quantity
+ * @see [The Affine Space](docs:users_guide/framework_basics/the_affine_space#quantity_point) in the User's Guide
+ */
 MP_UNITS_EXPORT template<Reference R>
 [[nodiscard]] consteval PointOriginFor<get_quantity_spec(R{})> auto default_point_origin(R)
 {
