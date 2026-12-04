@@ -39,6 +39,7 @@ add_mp_units_module(
         include/mp-units/bits/double_width_int.h
         include/mp-units/bits/fixed_point.h
         include/mp-units/bits/int_power.h
+        include/mp-units/bits/measured_constant_identity.h
         include/mp-units/bits/get_associated_quantity.h
         include/mp-units/bits/hacks.h
         include/mp-units/bits/import_std_prelude.h
@@ -47,6 +48,7 @@ add_mp_units_module(
         include/mp-units/bits/quantity_spec_equation_conversion.h
         include/mp-units/bits/quantity_spec_hierarchy_conversion.h
         include/mp-units/bits/quantity_spec_hierarchy.h
+        include/mp-units/bits/quantity_spec_sign.h
         include/mp-units/bits/ratio.h
         include/mp-units/bits/sudo_cast.h
         include/mp-units/bits/text_tools.h
@@ -67,6 +69,7 @@ add_mp_units_module(
         include/mp-units/framework/customization_points.h
         include/mp-units/framework/dimension.h
         include/mp-units/framework/dimension_concepts.h
+        include/mp-units/framework/measured_constants.h
         include/mp-units/framework/point_origin_concepts.h
         include/mp-units/framework/quantity.h
         include/mp-units/framework/quantity_cast.h

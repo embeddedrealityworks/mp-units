@@ -35,10 +35,8 @@
 #ifdef MP_UNITS_IMPORT_STD
 import std;
 #else
-#include <array>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <string_view>
 #include <type_traits>
@@ -714,7 +712,7 @@ template<typename Rep>
 struct representation_values : std::chrono::duration_values<Rep> {
 #else
 struct representation_values {
-  static constexpr Rep min() noexcept
+  static constexpr Rep min()
     requires std::numeric_limits<Rep>::is_specialized && requires {
       { std::numeric_limits<Rep>::lowest() } -> std::same_as<Rep>;
     }
@@ -722,7 +720,7 @@ struct representation_values {
     return std::numeric_limits<Rep>::lowest();
   }
 
-  static constexpr Rep max() noexcept
+  static constexpr Rep max()
     requires std::numeric_limits<Rep>::is_specialized && requires {
       { std::numeric_limits<Rep>::max() } -> std::same_as<Rep>;
     }
@@ -734,7 +732,7 @@ struct representation_values {
   // Hides the unconstrained `zero()` of `std::chrono::duration_values` in a hosted build for a
   // vector or a tensor, but returns its value for any scalar, so a scalar type customized for
   // `std::chrono` keeps its zero.
-  static constexpr Rep zero() noexcept
+  static constexpr Rep zero()
 #if MP_UNITS_HOSTED
     requires detail::scalar_order<Rep>
 #else
@@ -748,7 +746,7 @@ struct representation_values {
 #endif
   }
 
-  static constexpr Rep one() noexcept
+  static constexpr Rep one()
     requires detail::scalar_values<Rep>
   {
     return Rep(1);
@@ -866,66 +864,5 @@ template<QuantitySpec auto QS>
 struct [[deprecated("2.6.0: Use `component_vectors` instead")]] vector_components;
 
 MP_UNITS_EXPORT_END
-
-
-/////////////// fold_conversion_uncertainty ///////////////
-
-// A representation that stores an uncertainty opts in by providing one of two overloads of
-// `fold_conversion_uncertainty` findable by ADL, and is then handed the uncertainty of a unit
-// conversion factor built from measured constants:
-//
-// - `fold_conversion_uncertainty(value, relative_uncertainty)` receives the relative standard
-//   uncertainty of the whole factor, the constants combined in quadrature. The value passed is
-//   non-negative and dimensionless.
-// - `fold_conversion_uncertainty(value, terms)` receives a `std::array` of `measured_constant_term`,
-//   one per constant. A representation that tracks the sources of its uncertainty needs this
-//   form: a constant met in two conversions is one source, and its terms must cancel where the
-//   constant cancels. The engine prefers this form when a representation provides both.
-//
-// Either way the constants of both units are already reduced, so one appearing in both cancels,
-// and the engine skips the call when nothing is left. An implementation combines the factor's
-// uncertainty with the one the value already carries rather than replacing it.
-
-/**
- * A measured constant in the conversion factor between two units
- *
- * The factor is a product of measured constants raised to rational powers. A representation that
- * tracks the sources of its uncertainty receives one term per constant from the conversion engine,
- * through `fold_conversion_uncertainty(value, terms)`. A value scaled by the factor then depends on
- * the constant with the relative sensitivity `exponent * relative_uncertainty`.
- *
- * @see @ref utility::uncertain, the library's representation that uses it
- */
-MP_UNITS_EXPORT struct measured_constant_term {
-  /// Identifies the constant. With reflection and without `import std` it is the constant's qualified name,
-  /// unless the constant or an enclosing scope is unnamed or local to a function. Otherwise it is the name
-  /// of its type, which differs between compilers.
-  std::string_view constant_id;
-  /// Numerator of the constant's net exponent in the factor
-  std::intmax_t exponent_num;
-  /// Denominator of the constant's net exponent in the factor, always positive
-  std::intmax_t exponent_den;
-  /// The relative standard uncertainty of the constant itself
-  long double relative_uncertainty;
-};
-
-namespace detail {
-
-// Poison pill, so that only an overload found by ADL on the representation type takes part. A
-// representation that does not opt in is left alone rather than matching some unrelated name.
-void fold_conversion_uncertainty() = delete;
-
-template<typename T>
-concept FoldsConversionUncertainty = requires(const T& value, long double factor_uncertainty) {
-  { fold_conversion_uncertainty(value, factor_uncertainty) } -> std::convertible_to<T>;
-};
-
-// probed with a single term. An implementation accepts an array of any size
-template<typename T>
-concept FoldsMeasuredConstantTerms = requires(const T& value, const std::array<measured_constant_term, 1>& terms) {
-  { fold_conversion_uncertainty(value, terms) } -> std::convertible_to<T>;
-};
-
-}  // namespace detail
 
 }  // namespace mp_units

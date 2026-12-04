@@ -23,6 +23,10 @@ This page documents the version history and changes for the **mp-units** library
 - (!) feat: `hep` system refactored into an independent system of quantities
 - (!) feat: photometric conditions of ISO 80000-7 modeled
 - (!) feat: non-negative quantities support added (`non_negative` and `possibly_negative`)
+- (!) feat: the sign of a quantity equation is derived from its factors, and a named
+  quantity is non-negative when its parent and its equation are
+- (!) feat: `abs()`, `hypot()`, `sqrt()`, and `pow()` with an even numerator or denominator
+  return a non-negative quantity, and `sin()`, `cos()`, and `tan()` a possibly negative one
 - (!) feat: `qp.in(unit)` of a point at its default origin moves to an offset unit's origin
 - (!) feat: `si::katal` has the kind of catalytic activity
 - (!) feat: `dim_angle` text symbol changed to `α`
@@ -40,6 +44,21 @@ This page documents the version history and changes for the **mp-units** library
   `tracked<N>`, which follows each measurement through a calculation as a source
 - feat: measured constants declare their standard uncertainty, propagated through unit
   conversions (#464, #820)
+- feat: `measured_constant_factors` declares the sources of uncertainty that measured
+  constants share, so that conversions through correlated constants combine them (#902)
+- feat: the measured CODATA 2018 and 2022 constants carry the correlations NIST publishes
+  (#902)
+- feat: `relative_standard_uncertainty`, `covariance`, and `correlation` take measured
+  quantities and points
+- feat: `utility::tracked_uncertain` names `uncertain` with the `tracked` model
+- feat: a measured constant stays a factor of the magnitude of every unit defined with it,
+  like π (#902)
+- feat: `relative_standard_uncertainty(m)` of a unit magnitude, for a representation type
+  that adds the uncertainty of a conversion factor in its `operator*(T, UnitMagnitude)` (#902)
+- feat: a conversion that also changes the representation type scales in the destination
+  type when that type provides `operator*(T, UnitMagnitude)`
+- (!) feat: the common unit of a unit defined with a measured constant and an exact unit
+  keeps the exact unit exact (#902)
 - feat: range-validated quantity points added (bounds policies of point origins)
 - feat: `is_within_bounds` and `try_make` added for bounded quantity points
 - feat: `zero` compares against quantities and `std::chrono::duration`, and initializes
@@ -262,6 +281,8 @@ This page documents the version history and changes for the **mp-units** library
   than the quantity of their common unit, so `0.5 * (mag_ratio<1, 2> / s) + 1 * Hz + 1 * Bq`
   is ill-formed
 - fix: the unit of `hypot(x, y, z)` doesn't depend on the order of its arguments
+- fix: functions returning a quantity or a numerical value are not `noexcept`, so an
+  exception from a representation type doesn't terminate
 - test: multiply syntax unit tests added
 - test: `unit_tests_no_exceptions` target added
 - (!) build: MSVC 19.50 or newer required
