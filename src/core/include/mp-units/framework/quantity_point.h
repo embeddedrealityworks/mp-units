@@ -835,7 +835,10 @@ template<detail::PointOrigin PO>
   // Clang 16 rejects (and Clang 17 crashes on) the nested consteval calls inside the `if constexpr`
   // condition. A `constexpr` local avoids both.
   constexpr detail::character_mask mask = get_quantity_spec(PO{})._character_;
-  if constexpr (detail::is_real_scalar(mask)) {
+  // A quantity kind admits every character, so asking for a real scalar only would drop the bounds of
+  // its origin.
+  if constexpr (detail::admits(mask.order, quantity_tensor_order::scalar) &&
+                detail::admits(mask.field, quantity_field::real)) {
     if constexpr (requires { PO::_bounds_; })
       return utility::specified<decltype(PO::_bounds_)>;
     else
@@ -902,6 +905,18 @@ template<typename Policy>
     return false;
 }
 
+// A bound of a `subkind` origin is usually written with a bare unit (`-180 * deg`), a quantity of the
+// parent's kind that is neither added to nor compared with an offset of the subkind. The nesting
+// check gives such a bound the specification of the offset; any other bound is compared as it is.
+template<Quantity Offset, typename B>
+[[nodiscard]] consteval auto bound_value_for(const B& bound)
+{
+  if constexpr (requires { bound_value(bound) + std::declval<Offset>(); })
+    return bound_value(bound);
+  else
+    return Offset::quantity_spec(bound_value(bound));
+}
+
 // Cached boolean with the value of has_own_bounds(PO{}), whose instantiation also runs the nesting
 // check. When PO is a relative_point_origin with a bounded ancestor, the lambda validates at compile
 // time that PO's range nests within the range of its nearest bounded ancestor. A value inside PO's
@@ -930,10 +945,12 @@ constexpr bool has_quantity_bounds_v = [] {
             requires { PO::_bounds_.min; },
             "relative origin must have a lower bound because an origin above it has one");
         else if constexpr (excludes_min(ancestor_po_t::_bounds_) && !excludes_min(PO::_bounds_))
-          static_assert(bound_value(PO::_bounds_.min) + offset > bound_value(ancestor_po_t::_bounds_.min),
+          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.min) + offset >
+                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.min),
                         "relative origin lower bound violates the bounds of an origin above it");
         else
-          static_assert(bound_value(PO::_bounds_.min) + offset >= bound_value(ancestor_po_t::_bounds_.min),
+          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.min) + offset >=
+                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.min),
                         "relative origin lower bound violates the bounds of an origin above it");
       }
       if constexpr (requires { ancestor_po_t::_bounds_.max; }) {
@@ -942,10 +959,12 @@ constexpr bool has_quantity_bounds_v = [] {
             requires { PO::_bounds_.max; },
             "relative origin must have an upper bound because an origin above it has one");
         else if constexpr (excludes_max(ancestor_po_t::_bounds_) && !excludes_max(PO::_bounds_))
-          static_assert(bound_value(PO::_bounds_.max) + offset < bound_value(ancestor_po_t::_bounds_.max),
+          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.max) + offset <
+                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.max),
                         "relative origin upper bound violates the bounds of an origin above it");
         else
-          static_assert(bound_value(PO::_bounds_.max) + offset <= bound_value(ancestor_po_t::_bounds_.max),
+          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.max) + offset <=
+                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.max),
                         "relative origin upper bound violates the bounds of an origin above it");
       }
     }
@@ -1018,13 +1037,27 @@ template<detail::PointOrigin auto PO, Quantity Q>
     return value_cast<Q::unit, typename Q::rep>(off);
 }
 
+// True iff a value of Q can be stored where the bounds in PO's chain apply. A bounds policy converts
+// each bound to Q and orders Q against it, so Q must be ordered. Without bounds any Q qualifies, such
+// as a vector at the natural origin of a quantity kind.
+template<detail::PointOrigin auto PO, Quantity Q>
+[[nodiscard]] consteval bool bounds_orderable()
+{
+  if constexpr (!any_ancestor_has_bounds(PO))
+    return true;
+  else
+    return std::three_way_comparable<Q>;
+}
+
 // True iff each bound of the bounds owner is exact in the type the check runs in. So must be the
 // offset into the owner's frame, unless Q's representation is a floating-point one. A truncated
 // constant would move the bound.
 template<detail::PointOrigin auto PO, Quantity Q>
 [[nodiscard]] consteval bool bounds_exact_in()
 {
-  if constexpr (HasQuantityBounds<MP_UNITS_NONCONST_TYPE(PO)>)
+  if constexpr (!bounds_orderable<PO, Q>())
+    return false;
+  else if constexpr (HasQuantityBounds<MP_UNITS_NONCONST_TYPE(PO)>)
     return policy_bounds_exact_in<Q>(PO._bounds_);
   else if constexpr (!any_ancestor_has_bounds(PO))
     return true;
@@ -1047,7 +1080,7 @@ template<detail::PointOrigin auto PO, Quantity Q>
 // Uses compile-time lookup to find the bounds owner and its offset from PO — at most a
 // single runtime translate/apply/un-translate with no recursive function calls.
 template<detail::PointOrigin auto PO, auto R, typename Rep>
-constexpr quantity<R, Rep> enforce_bounds(quantity<R, Rep> q)
+constexpr quantity<R, Rep> enforce_bounds(const quantity<R, Rep>& q)
 {
   static_assert(bounds_exact_in<PO, quantity<R, Rep>>(),
                 "the point's quantity type cannot hold a bound or the offset to the origin whose bounds apply");
@@ -1068,7 +1101,9 @@ constexpr quantity<R, Rep> enforce_bounds(quantity<R, Rep> q)
     const auto in_owner_frame = q + typed_off;
     const auto result = apply_bounds_policy(bpo._bounds_, in_owner_frame);
     if (result == in_owner_frame) return q;
-    return result - typed_off;
+    // The offset is a quantity of the origins, so the translated value was widened to it from a
+    // child quantity of the point. Translated back, it is the point's own quantity again.
+    return quantity<R, Rep>{result - typed_off};
   } else {
     // No bounds anywhere in the chain — return q unchanged.  The explicit `else` is
     // important: MSVC Debug doesn't dead-code-eliminate after the always-returning
@@ -1786,14 +1821,15 @@ public:
    * is offered only where the origin lies within the range of the policy.
    */
   [[nodiscard]] constexpr quantity_point()
-    requires(detail::any_ancestor_has_bounds(PO) && detail::origin_within_bounds<PO, quantity_type>())
+    requires(detail::any_ancestor_has_bounds(PO) && detail::bounds_orderable<PO, quantity_type>() &&
+             detail::origin_within_bounds<PO, quantity_type>())
       : quantity_from_origin_is_an_implementation_detail_(quantity_type::zero())
   {
   }
 
   template<typename FwdQ, QuantityOf<quantity_spec> Q = std::remove_cvref_t<FwdQ>>
     requires std::constructible_from<quantity_type, FwdQ> && (point_origin == default_point_origin(R)) &&
-             (detail::bounds_exact_in<PO, quantity_type>())
+             (detail::bounds_orderable<PO, quantity_type>()) && (detail::bounds_exact_in<PO, quantity_type>())
   [[nodiscard]] constexpr explicit quantity_point(FwdQ&& q)
     MP_UNITS_PRE_CONSTEVAL_HACK(detail::bounds_precondition<point_origin>(quantity_type{q})) :
       quantity_from_origin_is_an_implementation_detail_(
@@ -1804,7 +1840,8 @@ public:
   }
 
   template<typename FwdQ, QuantityOf<quantity_spec> Q = std::remove_cvref_t<FwdQ>>
-    requires std::constructible_from<quantity_type, FwdQ> && (detail::bounds_exact_in<PO, quantity_type>())
+    requires std::constructible_from<quantity_type, FwdQ> && (detail::bounds_orderable<PO, quantity_type>()) &&
+             (detail::bounds_exact_in<PO, quantity_type>())
   [[nodiscard]] constexpr quantity_point(FwdQ&& q, decltype(PO))
     MP_UNITS_PRE_CONSTEVAL_HACK(detail::bounds_precondition<point_origin>(quantity_type{q})) :
       quantity_from_origin_is_an_implementation_detail_(
@@ -1818,7 +1855,7 @@ public:
     requires PointOriginFor<PO2, Q::quantity_spec> && std::constructible_from<quantity_type, FwdQ> &&
              detail::SameAbsolutePointOriginAs<PO2, PO> &&
              (detail::bounds_exact_in<PO2{}, quantity<Q::reference, typename Q::rep>>()) &&
-             (detail::bounds_exact_in<PO, quantity_type>())
+             (detail::bounds_orderable<PO, quantity_type>()) && (detail::bounds_exact_in<PO, quantity_type>())
   [[nodiscard]] constexpr quantity_point(FwdQ&& q, PO2) :
       quantity_point(
         quantity_point<std::remove_reference_t<Q>::reference, PO2{}, typename std::remove_reference_t<Q>::rep>{
@@ -1826,8 +1863,13 @@ public:
   {
   }
 
+  // Both the delta from the new origin and the point's own delta must convert: the displacement of
+  // the origins widens the first to the origins' quantity, which alone would let a width become a
+  // height just by being measured from another origin.
   template<QuantityPointOf<absolute_point_origin> QP>
-    requires std::constructible_from<quantity_type, detail::delta_from_origin_t<point_origin, QP>>
+    requires std::constructible_from<quantity_type, detail::delta_from_origin_t<point_origin, QP>> &&
+             std::constructible_from<quantity_type,
+                                     typename detail::delta_from_origin_type<point_origin, QP>::own_spec_type>
   // NOLINTNEXTLINE(google-explicit-constructor, hicpp-explicit-conversions)
   [[nodiscard]] constexpr explicit(
     !std::convertible_to<typename detail::delta_from_origin_type<point_origin, QP>::own_spec_type, quantity_type>)

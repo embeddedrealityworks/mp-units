@@ -28,10 +28,18 @@
 #include <mp-units/systems/si.h>
 #include <mp-units/systems/yard_pound.h>
 #include <mp-units/utility/constrained.h>
+#if MP_UNITS_HOSTED
+#include <mp-units/utility/cartesian_vector.h>
+#endif
 #ifdef MP_UNITS_IMPORT_STD
 import std;
 #else
+#if MP_UNITS_HOSTED
+#include <complex>
+#endif
+#include <concepts>
 #include <limits>
+#include <type_traits>
 #endif
 
 namespace {
@@ -687,6 +695,42 @@ static_assert(qp_patrol(30.0 * m, patrol_radius).delta_from(patrol_radius) == 20
 
 // Below patrol min (-20m): clamps to -20m.
 static_assert(qp_patrol(-25.0 * m, patrol_radius).delta_from(patrol_radius) == -20.0 * m);
+
+// The same with an origin whose chain ends at the natural origin of a quantity kind. A kind admits
+// every character, and the bounds of such an origin still apply.
+inline constexpr struct kind_patrol_radius final :
+    relative_point_origin<point<m>(100.0), clamp_to_range{-20.0 * m, 20.0 * m}> {
+} kind_patrol_radius;
+
+static_assert(mp_units::detail::HasQuantityBounds<decltype(kind_patrol_radius)>);
+static_assert((kind_patrol_radius + 30.0 * m).delta_from(kind_patrol_radius) == 20.0 * m);
+static_assert((kind_patrol_radius - 25.0 * m).delta_from(kind_patrol_radius) == -20.0 * m);
+
+#if MP_UNITS_HOSTED
+// A bounds policy orders the value against its bounds, so a point whose origin has bounds needs an
+// ordered representation. A kind admits a complex or a vector value, and such a point is refused.
+static_assert(!std::constructible_from<quantity_point<si::metre, kind_patrol_radius, std::complex<double>>,
+                                       quantity<si::metre, std::complex<double>>, decltype(kind_patrol_radius)>);
+static_assert(!std::constructible_from<
+              quantity_point<si::metre, kind_patrol_radius, mp_units::utility::cartesian_vector<double>>,
+              quantity<si::metre, mp_units::utility::cartesian_vector<double>>, decltype(kind_patrol_radius)>);
+static_assert(!std::is_default_constructible_v<quantity_point<si::metre, kind_patrol_radius, std::complex<double>>>);
+
+// Without bounds the same values are fine.
+static_assert(std::constructible_from<quantity_point<si::metre, default_point_origin(si::metre), std::complex<double>>,
+                                      quantity<si::metre, std::complex<double>>>);
+static_assert(std::constructible_from<
+              quantity_point<si::metre, default_point_origin(si::metre), mp_units::utility::cartesian_vector<double>>,
+              quantity<si::metre, mp_units::utility::cartesian_vector<double>>>);
+#endif
+
+// A value marked non-negative carries a non-negative kind, and a point of it is checked at its natural origin.
+using non_negative_current_pt = decltype(quantity_point{non_negative(2. * A)});
+static_assert(
+  mp_units::detail::HasQuantityBounds<std::remove_cvref_t<decltype(non_negative_current_pt::point_origin)>>);
+static_assert(non_negative_current_pt::is_within_bounds(0. * A));
+static_assert(!non_negative_current_pt::is_within_bounds(-1. * A));
+static_assert(!std::is_trivially_default_constructible_v<non_negative_current_pt>);
 
 // ============================================================================
 // Scenario 3: Absolute bounds AND relative bounds (both enforced, relative is tighter).
@@ -2145,5 +2189,34 @@ static_assert(default_initialized<quantity_point<bdc_length[m], bdc_in, int>>().
 
 // Construction from a value still works where default construction doesn't.
 static_assert(std::constructible_from<quantity_point<bdc_length[m], bdc_out>, quantity<m>, decltype(bdc_out)>);
+
+// ============================================================================
+// A point of a child quantity on a relative origin whose ancestor has the bounds. The offset into the
+// ancestor's frame is a quantity of the origins, and the value translated back is the child's again.
+QUANTITY_SPEC(wing_heading, isq::angular_measure);
+QUANTITY_SPEC(course_heading, wing_heading);
+inline constexpr struct wing_north final : absolute_point_origin<wing_heading, wrap_to_range{-180. * deg, 180. * deg}> {
+} wing_north;
+inline constexpr struct wing_south final : relative_point_origin<wing_north + wing_heading(180. * deg)> {
+} wing_south;
+// `wing_north + 180°` itself wraps to -180°, so 240° from it is within the range and stays 240°
+static_assert((wing_south + course_heading(240. * deg)).delta_from(wing_south) == course_heading(240. * deg));
+static_assert((wing_south + course_heading(240. * deg)).delta_from(wing_north) == course_heading(60. * deg));
+static_assert((wing_south + course_heading(420. * deg)).delta_from(wing_south) == course_heading(60. * deg));
+
+// The same with a `subkind`, whose bounds are written with a bare unit, and a relative origin with
+// bounds of its own: the nesting check gives the bounds the subkind of the offset.
+QUANTITY_SPEC(compass_bearing, isq::angular_measure, subkind);
+QUANTITY_SPEC(leg_bearing, compass_bearing);
+inline constexpr struct compass_north final :
+    absolute_point_origin<compass_bearing, wrap_to_range{-180. * deg, 180. * deg}> {
+} compass_north;
+inline constexpr struct compass_east final : relative_point_origin<compass_north + compass_bearing(90. * deg)> {
+} compass_east;
+inline constexpr struct compass_sector final :
+    relative_point_origin<compass_north + compass_bearing(10. * deg), clamp_to_range{-10. * deg, 20. * deg}> {
+} compass_sector;
+static_assert((compass_east + leg_bearing(100. * deg)).delta_from(compass_north) == leg_bearing(-170. * deg));
+static_assert((compass_sector + leg_bearing(30. * deg)).delta_from(compass_sector) == leg_bearing(20. * deg));
 
 }  // namespace
