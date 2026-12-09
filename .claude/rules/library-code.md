@@ -45,6 +45,10 @@ The repository's own conventions for `src/`. None can be guessed from nearby cod
 - **Public `mp_units` signatures deduce:** `const quantity<R, Rep>&`, and a forwarding
   reference to a constrained type where the function forwards. `QuantityOf<QS> auto` is
   the spelling for examples, docs, utilities, and user code.
+- **Users never spell `derived_unit`, `derived_dimension`, `derived_quantity_spec`, `per`,
+  or `power`.** The framework deduces them from expressions, because a spelling written by
+  hand is easy to get wrong, so the module interface doesn't export them. Don't add an
+  export for them.
 - **Moving a function to `detail` doesn't make its result private.** What it returns
   still shows in arithmetic and `common_type`, so pin it with a test.
 - **An overload set is designed as a whole.** Don't hide some overloads of a name, and
@@ -103,11 +107,15 @@ The repository's own conventions for `src/`. None can be guessed from nearby cod
   into self-contained parts in a linear chain plus a thin aggregator at the old path;
   propose the layout first.
 - **A compiler-bug macro wraps the real code** (`MP_UNITS_NTTP_HACK(decltype(QS))`), is
-  named `..._HACK` in `bits/hacks.h`, branches on the buggy versions only (`==`, or a
-  range closed with `<=`, never an open `>=`; hook `hack-version-branch`), and names the
-  bug report. A spelling difference with both branches correct goes in
-  `compat_macros.h`. No other header defines macros, and no macro is ever documented as
-  API.
+  named `..._HACK` in `bits/hacks.h`, branches on the buggy versions, and names the bug
+  report. The branch has no upper bound while no release fixes the bug, so a new release
+  keeps the hack until a build shows it isn't needed, and ends below the fixing release
+  once one exists (hook `hack-version-branch`). It carries an `UPSTREAM(...)` line per
+  report and affected compiler, `none` when no report is filed, and an `#ifndef` around
+  its condition: defining the macro that `#ifndef` tests to 0 switches the hack off. The
+  top of `hacks.h` describes both. A
+  spelling difference with both branches correct goes in `compat_macros.h`. No other
+  header defines macros, and no macro is ever documented as API.
 - **No bare `throw` in core**: use `MP_UNITS_THROW`, which aborts in freestanding builds.
   Check that every standard facility you add is freestanding-friendly.
 - **Comments explain why.** Never delete a comment you don't understand, and never write

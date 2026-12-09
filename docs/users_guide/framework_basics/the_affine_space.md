@@ -471,7 +471,9 @@ assert(qp2 == qp2A);
 conversions cannot be expressed that way:
 
 - **Axis-inverting transformations** — altitude ↔ depth: the physical magnitude is the same
-  but the axis direction flips (`depth = −altitude`).
+  but the axis direction flips (`depth = −altitude`). The two are
+  [opposite quantities](systems_of_quantities.md#opposite-quantities), and `to_opposite`
+  negates the value along with the change of the quantity.
 - **Formula-based conversions** — geometric azimuth ↔ bearing: `bearing = 90° − azimuth`
   involves negation, which is not a pure offset.
 - **Runtime-parameter conversions** — world frame ↔ camera frame: the transformation
@@ -502,19 +504,21 @@ frame_projection<From, To>(quantity_point_at_From, extra_args...) -> quantity_po
 
 ```cpp
 inline constexpr struct sea_level : absolute_point_origin<isq::altitude> {} sea_level;
-inline constexpr struct ocean_surface : absolute_point_origin<isq::altitude> {} ocean_surface;
+inline constexpr struct ocean_surface : absolute_point_origin<isq::depth> {} ocean_surface;
 
+// A point in meters may hold any length, so the projection names its distance from sea level an
+// altitude before turning it into a depth.
 template<>
 inline constexpr auto mp_units::frame_projection<sea_level, ocean_surface> =
     [](QuantityPointOf<isq::altitude> auto qp) {
-        return ocean_surface - qp.delta_from(sea_level);
+        return ocean_surface + to_opposite<isq::depth>(isq::altitude(qp.delta_from(sea_level)));
     };
 
 // The inverse must be provided explicitly — the library never derives it automatically:
 template<>
 inline constexpr auto mp_units::frame_projection<ocean_surface, sea_level> =
-    [](QuantityPointOf<isq::altitude> auto qp) {
-        return sea_level - qp.delta_from(ocean_surface);
+    [](QuantityPointOf<isq::depth> auto qp) {
+        return sea_level + to_opposite<isq::altitude>(isq::depth(qp.delta_from(ocean_surface)));
     };
 ```
 
@@ -538,7 +542,7 @@ the origin tree automatically:
 // snippet-continues
 // shallow_water is defined 10 m "below" ocean_surface in the depth frame
 inline constexpr struct shallow_water :
-    relative_point_origin<ocean_surface + 10. * isq::height[m]> {} shallow_water;
+    relative_point_origin<ocean_surface + 10. * isq::depth[m]> {} shallow_water;
 
 quantity_point from_shallow = altitude.point_for(shallow_water);
 // Steps: sea_level → ocean_surface (depth 100 m), walk-down: 100 − 10 = 90 m from shallow_water
@@ -552,7 +556,7 @@ alternative to `point_for` — useful when you are already spelling out the dest
 ```cpp
 // snippet-after: altitude-below:decls
 // snippet-setup: quantity_point altitude = sea_level + (-100. * m);
-quantity_point<isq::altitude[m], ocean_surface> depth{altitude};
+quantity_point<isq::depth[m], ocean_surface> depth{altitude};
 // equivalent to: altitude.point_for(ocean_surface)
 ```
 
@@ -620,8 +624,8 @@ arithmetic operations.
     - **_Longitude_** (mirrored): wraps circularly at -180° to +180°
     - **_Elevation_** (symmetric): reflects at ±90° like _latitude_
     - **_Geometric Azimuth_** (mirrored): 0° = East, counter-clockwise, wraps [-180°, 180°)
-    - **_Heading_** (mirrored): 0° = North, counter-clockwise, wraps [-180°, 180°)
-        - Conversion: `heading = geometric_azimuth - 90°` (simple offset)
+    - **_CCW bearing_** (mirrored): 0° = North, counter-clockwise, wraps [-180°, 180°)
+        - Conversion: `ccw_bearing = geometric_azimuth - 90°` (simple offset)
         - Uses `relative_point_origin<east + delta<geometric_azimuth[degree]>(90.)>`
     - **_Bearing_** (mirrored): 0° = North, clockwise, wraps [-180°, 180°)
         - Conversion: `bearing = 90° - geometric_azimuth` (involves negation)
@@ -639,7 +643,7 @@ arithmetic operations.
     type safety while allowing the framework to handle coordinate transformations automatically.
 
     **Type Safety with `subkind`**: All geographic quantity specs use `subkind` to prevent
-    accidental mixing of different angle types (e.g., `latitude + longitude`, `bearing + heading`).
+    accidental mixing of different angle types (e.g., `latitude + longitude`, `bearing + ccw_bearing`).
     A trigonometric function takes every angle, so a latitude needs no conversion:
 
     ```cpp

@@ -20,10 +20,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#include <mp-units/ext/contracts.h>
+// the include above stays before the `import mp_units;` in `geographic.h`: after it, Clang 17 skips the header,
+// which the global module fragment of `mp_units` already included, and `gsl_Expects` is undeclared
 #include "geographic.h"
 #include <mp-units/bits/diagnostics.h>
 #include <mp-units/compat_macros.h>
-#include <mp-units/ext/contracts.h>
 #include <mp-units/ext/format.h>
 #ifdef MP_UNITS_IMPORT_STD
 import std;
@@ -76,13 +78,17 @@ namespace glide_computer {
 
 using namespace mp_units;
 
-// https://en.wikipedia.org/wiki/Flight_planning#Units_of_measurement
-QUANTITY_SPEC(rate_of_climb_speed, mp_units::isq::speed, mp_units::isq::height / mp_units::isq::duration);
+// https://en.wikipedia.org/wiki/Rate_of_climb
+QUANTITY_SPEC(rate_of_climb_speed, mp_units::isq::speed, mp_units::isq::height / mp_units::isq::duration,
+              mp_units::possibly_negative);
+// The glide ratio divides by how fast the glider sinks, which is the rate of climb measured downwards.
+QUANTITY_SPEC(sink_rate, mp_units::isq::speed, mp_units::isq::height / mp_units::isq::duration,
+              mp_units::possibly_negative, mp_units::opposite_of<rate_of_climb_speed>);
 
 // The glide ratio of the manufacturer's polar is degraded by two independent factors, so the one the glider
 // actually flies is a quantity of its own. Each factor is a `subkind`: it can't be added to or compared with
 // the other, a plain number doesn't become one implicitly, and a factor can't be applied twice unnoticed.
-QUANTITY_SPEC(glide_ratio, mp_units::dimensionless, mp_units::isq::speed / rate_of_climb_speed);
+QUANTITY_SPEC(glide_ratio, mp_units::dimensionless, mp_units::isq::speed / sink_rate);
 QUANTITY_SPEC(polar_glide_ratio, glide_ratio);
 // how many times faster this glider sinks than its polar says (1 for factory performance)
 QUANTITY_SPEC(polar_sink_factor, mp_units::dimensionless, mp_units::subkind);
@@ -132,7 +138,7 @@ using rate_of_climb = mp_units::quantity<rate_of_climb_speed[mp_units::si::metre
 // definition of glide computer databases and utilities
 struct glider {
   struct polar_point {
-    polar_speed v;
+    polar_speed speed;
     rate_of_climb climb;
   };
 
@@ -156,7 +162,7 @@ struct glider_condition {
 
 constexpr mp_units::quantity<polar_glide_ratio[mp_units::one]> polar_glide_ratio_at(const glider::polar_point& polar)
 {
-  return polar_glide_ratio(polar.v / -polar.climb);
+  return polar_glide_ratio(polar.speed / to_opposite<sink_rate>(polar.climb));
 }
 
 // The return type accepts only a polar glide ratio times the cleanliness over the sink factor: leaving a factor
@@ -233,7 +239,7 @@ public:
     course_direction course_{initial_bearing(begin().pos, end().pos)};
   public:
     // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-    leg(const waypoint& b, const waypoint& e) noexcept : begin_(&b), end_(&e) {}
+    leg(const waypoint& from, const waypoint& to) noexcept : begin_(&from), end_(&to) {}
     [[nodiscard]] constexpr const waypoint& begin() const { return *begin_; };
     [[nodiscard]] constexpr const waypoint& end() const { return *end_; }
     [[nodiscard]] constexpr distance get_distance() const { return length_; }
@@ -243,7 +249,7 @@ public:
 
   template<std::ranges::input_range R>
     requires std::same_as<std::ranges::range_value_t<R>, waypoint>
-  explicit task(const R& r) : waypoints_(std::ranges::begin(r), std::ranges::end(r))
+  explicit task(const R& wpts) : waypoints_(std::ranges::begin(wpts), std::ranges::end(wpts))
   {
   }
 
@@ -310,7 +316,7 @@ struct leg_performance {
   mp_units::quantity<ground_glide_ratio[mp_units::one]> ratio;
 };
 
-// The angle the wings are tilted by in a turn. It is a kind of its own, so it can't be mixed up with a course or a
+// The angle the wings are tilted by in a turn. It is a `subkind`, so it can't be mixed up with a course or a
 // heading.
 QUANTITY_SPEC(bank_angle, mp_units::isq::angular_measure, mp_units::subkind);
 
@@ -412,11 +418,11 @@ distance glide_distance(const flight_point& pos, quantity<ground_glide_ratio[one
 glide_polar fit_polar(const std::array<glider::polar_point, 3>& points)
 {
   const auto& [p1, p2, p3] = points;
-  const quantity slope_12 = (p2.climb - p1.climb) / (p2.v - p1.v);
-  const quantity slope_23 = (p3.climb - p2.climb) / (p3.v - p2.v);
-  const quantity quad = (slope_23 - slope_12) / (p3.v - p1.v);
-  const quantity lin = slope_12 - quad * (p1.v + p2.v);
-  const quantity constant = p1.climb - (quad * p1.v + lin) * p1.v;
+  const quantity slope_12 = (p2.climb - p1.climb) / (p2.speed - p1.speed);
+  const quantity slope_23 = (p3.climb - p2.climb) / (p3.speed - p2.speed);
+  const quantity quad = (slope_23 - slope_12) / (p3.speed - p1.speed);
+  const quantity lin = slope_12 - quad * (p1.speed + p2.speed);
+  const quantity constant = p1.climb - (quad * p1.speed + lin) * p1.speed;
   return {.quad = quad, .lin = lin, .constant = constant};
 }
 
@@ -487,8 +493,8 @@ circling circle_in(const thermal& lift, const glider& g, const glider_condition&
   // speed does.
   const polar_speed on_polar = 1.1 * g.stall_speed;
   const airspeed straight_speed = scale * on_polar;
-  const quantity straight_sink =
-    rate_of_climb_speed(-straight_speed / effective_glide_ratio_at({on_polar, climb_at(polar, on_polar)}, c));
+  const quantity straight_sink = to_opposite<rate_of_climb_speed>(
+    sink_rate(straight_speed / effective_glide_ratio_at({on_polar, climb_at(polar, on_polar)}, c)));
   circling best{};
   bool first = true;
   for (quantity bank = 15. * bank_angle[si::degree]; bank <= 70. * bank_angle[si::degree];
@@ -518,8 +524,8 @@ flight_point takeoff(timestamp start_ts, const task& t) { return {start_ts, t.ge
 
 flight_point tow(const flight_point& pos, const aircraft_tow& at)
 {
-  const duration d = (at.height_agl / at.performance);
-  const flight_point new_pos{pos.ts + d, pos.alt + at.height_agl, pos.leg_idx, pos.dist};
+  const duration tow_time = (at.height_agl / at.performance);
+  const flight_point new_pos{pos.ts + tow_time, pos.alt + at.height_agl, pos.leg_idx, pos.dist};
 
   return new_pos;
 }
@@ -549,9 +555,10 @@ flight_point circle(const flight_point& pos, rate_of_climb circling_rate, height
     throw std::invalid_argument("the headwind takes the glider back faster than the thermal lifts it");
   const height height_wanted = height_to_gain / (1. + drift_cost);
   const height circling_height = std::min(cloud_base - h_agl, height_wanted);
-  const duration d = circling_height / circling_rate;
-  const distance new_distance = pos.dist + isq::distance(on_leg.tailwind * d);
-  const flight_point new_pos{pos.ts + d, pos.alt + circling_height, t.get_leg_index(new_distance), new_distance};
+  const duration circling_time = circling_height / circling_rate;
+  const distance new_distance = pos.dist + isq::distance(on_leg.tailwind * circling_time);
+  const flight_point new_pos{pos.ts + circling_time, pos.alt + circling_height, t.get_leg_index(new_distance),
+                             new_distance};
 
   height_to_gain =
     circling_height < height_wanted ? (height_wanted - circling_height) * (1. + drift_cost) : height::zero();
@@ -907,13 +914,13 @@ void example()
   const glider_condition condition = {polar_sink_factor(1.05 * one), wing_cleanliness(90. * percent)};
   const auto waypoints = get_waypoints();
   const auto weather_conditions = get_weather_conditions();
-  const task t = {waypoints[0], waypoints[1], waypoints[0]};
+  const task flight_task = {waypoints[0], waypoints[1], waypoints[0]};
   const aircraft_tow tow = {400 * m, 1.6 * m / s};
   const timestamp start_time(std::chrono::system_clock::now());
 
   print(gliders, condition);
   print(weather_conditions);
-  print(t, sfty, tow);
+  print(flight_task, sfty, tow);
   print_wind_effect(gliders, condition);
 
   print_circling(gliders, weather_conditions, condition);
@@ -930,23 +937,24 @@ void example()
     std::cout << MP_UNITS_STD_FMT::format("| {:<21} |", sailplane.name);
     for (const auto& [name, today] : weather_conditions) {
       const rate_of_climb climb = circle_in(today.thermal, sailplane, condition).climb;
-      const duration time = flight_time(estimate(start_time, sailplane, condition, today, climb, t, sfty, tow));
+      const duration time =
+        flight_time(estimate(start_time, sailplane, condition, today, climb, flight_task, sfty, tow));
       std::cout << MP_UNITS_STD_FMT::format(" {:>7:N[.0f]}, {:>11:N[.1f]} |", value_cast<min>(time),
-                                            (t.get_distance() / time).in(km / h));
+                                            (flight_task.get_distance() / time).in(km / h));
     }
     std::cout << "\n";
   }
   std::cout << "\n";
 
-  print_ballast(gliders, weather_conditions, condition, start_time, t, sfty, tow);
+  print_ballast(gliders, weather_conditions, condition, start_time, flight_task, sfty, tow);
 
   // one flight in detail
   const glider& sailplane = gliders[3];
   const auto& [name, today] = weather_conditions[1];
   std::cout << "One flight in detail: " << sailplane.name << ", " << name << " thermals\n\n";
   const flight_estimate flight = estimate(start_time, sailplane, condition, today,
-                                          circle_in(today.thermal, sailplane, condition).climb, t, sfty, tow);
-  print_legs(t, flight);
+                                          circle_in(today.thermal, sailplane, condition).climb, flight_task, sfty, tow);
+  print_legs(flight_task, flight);
   print_phases(flight);
 }
 

@@ -77,7 +77,7 @@
 #else  // MP_UNITS_USE_FMTLIB
 
 // libc++ before 20 provides `<format>` but leaves `__cpp_lib_format` undefined
-// (https://github.com/llvm/llvm-project/issues/77773)
+// UPSTREAM(libc++ ..19, llvm#77773, fixed in 20)
 #if !defined __cpp_lib_format && !(defined _LIBCPP_VERSION && _LIBCPP_VERSION < 200000)
 #error "std::formatting facility not supported"
 #endif
@@ -131,9 +131,10 @@
 // stops being held to what a declaration requires - it may reach for locals, or for a member before
 // the member initializers have run, or be well-formed for only some of the representations the
 // template accepts - and then it can never move. Writing it in its proper place keeps the interface
-// honest and lets a fixed compiler pick it up with no edit. `MP_UNITS_PRE_DEFERRED_COMPAT` in the
-// body does the checking meanwhile.
-#if MP_UNITS_COMP_GCC && MP_UNITS_COMP_GCC <= 16
+// honest, and a fixed compiler picks it up as soon as the bound of `MP_UNITS_PRE_DEFERRED_HACK` (in
+// `bits/hacks.h`) is closed below it. `MP_UNITS_PRE_DEFERRED_COMPAT` in the body does the checking
+// meanwhile.
+#if MP_UNITS_PRE_DEFERRED_HACK
 #define MP_UNITS_PRE_DEFERRED(...)
 #define MP_UNITS_PRE_DECL_COMPLETE 0
 #else
@@ -149,11 +150,10 @@
 // GCC PR 125587, open since 2026-06-03. A second, distinct ICE (`in tsubst, at cp/pt.cc:17105`)
 // sits behind it, so this is not one bug away from working.
 //
-// Declarations carry `MP_UNITS_POST` regardless, so a fixed compiler picks it up on its own, and
-// `MP_UNITS_POST_COMPAT` in the body does the checking meanwhile. The bound is a `<=` rather than a
-// blanket GCC check on purpose: GCC 17 will attempt the real thing, and if the fix has not landed
-// the build says so instead of staying silent because nobody edited this line.
-#if MP_UNITS_COMP_GCC && MP_UNITS_COMP_GCC <= 16
+// Declarations carry `MP_UNITS_POST` regardless, so a fixed compiler picks it up as soon as the bound
+// of `MP_UNITS_POST_HACK` (in `bits/hacks.h`) is closed below it, and `MP_UNITS_POST_COMPAT` in the
+// body does the checking meanwhile.
+#if MP_UNITS_POST_HACK
 #define MP_UNITS_POST(...)
 #define MP_UNITS_POST_DECL_WORKS 0
 #else
