@@ -345,6 +345,11 @@ class SystemsParser:
                 if main_header.exists() and main_header not in main_headers:
                     main_headers.append(main_header)
 
+        # The order of `glob()` and `iterdir()` is the order of the filesystem, which
+        # differs between machines, and the first system to declare a name owns its
+        # unqualified references, so an unsorted list made the generated pages differ too.
+        main_headers.sort()
+
         # Parse each main header and its includes
         # The parse_system_with_includes method follows include directives,
         # ensuring dependencies are parsed before dependents (just like C++ compilation)
@@ -835,7 +840,7 @@ class SystemsParser:
                 # Third param might be an equation
                 if (
                     third_param
-                    and third_param not in ("subkind", "is_kind")
+                    and third_param not in ("strict_kind", "is_kind")
                     and third_param not in ("non_negative", "possibly_negative")
                     and not third_param.startswith(
                         (
@@ -855,7 +860,7 @@ class SystemsParser:
                 # Third param might be an equation
                 if (
                     third_param
-                    and third_param not in ("subkind", "is_kind")
+                    and third_param not in ("strict_kind", "is_kind")
                     and third_param not in ("non_negative", "possibly_negative")
                     and not third_param.startswith(
                         (
@@ -1551,6 +1556,14 @@ class SystemsParser:
             if "<" in target_name:
                 continue
 
+            # The namespace the alias is declared in, below the one of the system
+            alias_scope = self._get_nested_namespace(
+                content,
+                match.start(),
+                system.namespace if system.namespace else "",
+                include_inline=True,
+            )
+
             # Check if target has namespace qualification
             if "::" in target_name:
                 # Qualified name - look only in specified system
@@ -1588,14 +1601,20 @@ class SystemsParser:
                     if qty.name == target_lookup:
                         target_quantity = qty
                         break
-                for constant in search_system.constants:
-                    if constant.name == target_lookup:
-                        target_constant = constant
-                        break
-                for unit in search_system.units:
-                    if unit.name == target_lookup:
-                        target_unit = unit
-                        break
+                # Several sub-namespaces may declare the name, one per CODATA adjustment.
+                # As in C++, an unqualified name finds the one declared in the namespace of
+                # the alias first, and a name qualified with a sub-namespace the one there.
+                scope = (
+                    target_name.split("::")[-2]
+                    if target_name.count("::") > 1
+                    else ("" if "::" in target_name else alias_scope)
+                )
+                target_constant = self._find_in_scope(
+                    search_system.constants, target_lookup, scope, search_system
+                )
+                target_unit = self._find_in_scope(
+                    search_system.units, target_lookup, scope, search_system
+                )
                 if target_origin or target_quantity or target_constant or target_unit:
                     break
             # within one system, a point origin wins, then a quantity, a constant, a unit
@@ -1695,17 +1714,21 @@ class SystemsParser:
                         alias_target_display = (
                             f"{target_system_name}::{target_constant.name}"
                         )
+                    # A name the system takes from another one with a using-declaration
+                    # (`codata` takes `si::si2019::speed_of_light_in_vacuum`) is that entity
+                    target_alias = target_constant.alias_target or ""
+                    if (
+                        "::" in target_alias
+                        and target_alias.split("::")[0] in self.systems
+                        and target_alias.split("::")[0] != system.namespace
+                    ):
+                        alias_target_display = target_alias
 
                 # An alias defined inside an inline/nested namespace (e.g. the codata
                 # adjustment namespaces) belongs to it, exactly like a regular constant;
                 # without this, the three per-adjustment aliases collapse into identical
                 # index entries with a dead anchor.
-                nested_ns = self._get_nested_namespace(
-                    content,
-                    match.start(),
-                    system.namespace if system.namespace else "",
-                    include_inline=True,
-                )
+                nested_ns = alias_scope
                 full_namespace = (
                     f"mp_units::{system.namespace}::{nested_ns}"
                     if nested_ns and system.namespace
@@ -1791,6 +1814,46 @@ class SystemsParser:
                 return (1 if base == 2 else 0, exponent)
         return (0, 0)
 
+    @staticmethod
+    def _find_in_scope(entities, name: str, scope: str, system: SystemInfo):
+        """Entity called `name` as C++ finds it from the sub-namespace `scope` of `system`.
+
+        The one declared in `scope` wins, then one declared in the namespace of the system
+        or in an inline sub-namespace of it, then any other.
+        """
+        candidates = [entity for entity in entities if entity.name == name]
+        for entity in candidates:
+            if scope and getattr(entity, "subnamespace", "") == scope:
+                return entity
+        for entity in candidates:
+            subns = getattr(entity, "subnamespace", "")
+            if not subns or subns in system.inline_subnamespaces:
+                return entity
+        return candidates[0] if candidates else None
+
+    @staticmethod
+    def _find_unit(system: SystemInfo, unit_ref: str) -> Optional[Unit]:
+        """Unit that `unit_ref` names when written in the namespace of `system`.
+
+        Several sub-namespaces may declare the same name (`usc::acre` and
+        `usc::survey1893::acre`). As in C++, a reference qualified with a sub-namespace
+        names the unit declared there, and any other one names the unit declared in the
+        namespace of the system or in an inline sub-namespace of it.
+        """
+        parts = unit_ref.split("::")
+        candidates = [unit for unit in system.units if unit.name == parts[-1]]
+        if len(parts) > 1:
+            for unit in candidates:
+                if unit.subnamespace == parts[-2]:
+                    return unit
+        for unit in candidates:
+            if (
+                not unit.subnamespace
+                or unit.subnamespace in system.inline_subnamespaces
+            ):
+                return unit
+        return candidates[0] if candidates else None
+
     def _parse_unit_symbols(
         self, content: str, system: SystemInfo, header_file: str = ""
     ):
@@ -1839,13 +1902,10 @@ class SystemsParser:
                 entity_name = unit_ref.split("::")[-1]
 
                 # Try to find as a unit first
-                found = False
-                for unit in system.units:
-                    if unit.name == entity_name:
-                        if symbol_name not in unit.unit_symbols:
-                            unit.unit_symbols.append(symbol_name)
-                        found = True
-                        break
+                unit = self._find_unit(system, unit_ref)
+                found = unit is not None
+                if unit and symbol_name not in unit.unit_symbols:
+                    unit.unit_symbols.append(symbol_name)
 
                 # If not found as a unit, try to find as a constant
                 # Only match constants from inline namespaces (or no subnamespace)
@@ -1866,10 +1926,8 @@ class SystemsParser:
             for match in re.finditer(prefixed_pattern, symbols_content):
                 symbol_name = match.group(1)
                 prefix_name = match.group(2).split("::")[-1]
-                unit_name = match.group(3).split("::")[-1]
-                for unit in system.units:
-                    if unit.name != unit_name:
-                        continue
+                unit = self._find_unit(system, match.group(3))
+                if unit:
                     entry = (
                         self._prefix_order(system, prefix_name),
                         prefix_name,
@@ -1878,7 +1936,6 @@ class SystemsParser:
                     )
                     if entry not in unit.prefixed_symbols:
                         unit.prefixed_symbols.append(entry)
-                    break
 
             # Parse using declarations (e.g., using si::unit_symbols::cm;)
             for match in re.finditer(using_pattern, symbols_content):
@@ -1936,13 +1993,10 @@ class SystemsParser:
                     # Simple using declaration like: using si::ohm;
                     entity_name = parts[-1]
                     # Try to find as a unit first
-                    found = False
-                    for unit in system.units:
-                        if unit.name == entity_name:
-                            if entity_name not in unit.unit_symbols:
-                                unit.unit_symbols.append(entity_name)
-                            found = True
-                            break
+                    unit = self._find_unit(system, qualified_name)
+                    found = unit is not None
+                    if unit and entity_name not in unit.unit_symbols:
+                        unit.unit_symbols.append(entity_name)
                     # If not found as a unit, try as a constant
                     if not found:
                         for constant in system.constants:
@@ -4007,10 +4061,13 @@ class DocumentationGenerator:
 
                 # Add qualified names - always link to the system being documented
                 # (so iau::astronomical_unit links to iau.md, not si.md). Where several
-                # sub-namespaces declare the name, `sys::name` resolves through the inline one.
+                # sub-namespaces declare the name, `sys::name` is the unit declared in the
+                # namespace of the system or in an inline sub-namespace of it, in whatever
+                # order the header declares them.
                 qualified = f"{sys_ns}::{unit.name}"
                 if (
                     qualified not in all_refs
+                    or not subns_prefix
                     or subns_prefix in system.inline_subnamespaces
                 ):
                     all_refs[qualified] = (sys_ns, anchor_id)
@@ -4105,6 +4162,12 @@ class DocumentationGenerator:
                         sys_ns,
                         anchor_id,
                     )
+                    # Unlike the key above, which another system declaring the same
+                    # sub-namespace (`hep` reuses the CODATA ones) may take over
+                    all_refs[f"{sys_ns}::{constant.subnamespace}::{constant.name}"] = (
+                        sys_ns,
+                        anchor_id,
+                    )
                 if constant.secondary_namespaces:
                     for sec_ns in constant.secondary_namespaces:
                         all_refs[f"{sec_ns}::{constant.name}"] = (sys_ns, anchor_id)
@@ -4186,7 +4249,11 @@ class DocumentationGenerator:
             if "::" in identifier:
                 parts = identifier.split("::")
                 if len(parts) > 1 and parts[0] in self.parser.systems:
+                    # `codata::codata2018::x` names the `x` of that sub-namespace, which
+                    # `codata::x` would resolve to the inline one
                     qualified_key = f"{parts[0]}::{parts[-1]}"
+                    if identifier in all_refs:
+                        qualified_key = identifier
                     if qualified_key in all_refs:
                         target_sys, anchor = all_refs[qualified_key]
                         if target_sys == current_system.namespace:
@@ -4533,7 +4600,7 @@ class DocumentationGenerator:
             node_id = qname.replace("::", "_").replace("-", "_")
             opposite_id = qty.declared_opposite.replace("::", "_").replace("-", "_")
             if node_id in emitted and opposite_id in emitted:
-                opposite_lines.append(f"    {opposite_id} <-- opposite --> {node_id}")
+                opposite_lines.append(f"    {opposite_id} <-. opposite .-> {node_id}")
 
         lines = (
             ["```mermaid", "flowchart LR"]
@@ -4544,11 +4611,11 @@ class DocumentationGenerator:
         )
         result = "\n".join(lines)
         legend: list[str] = []
-        # is_kind subgraphs are present if there is any dotted -.- edge
+        # strict-kind subgraphs are present if there is any dotted -.- edge
         if any("-.-" in line for line in main_lines):
             legend.append(
                 "- Subgraphs with a dotted line from the parent indicate a distinct quantity kind "
-                "(created with `subkind`). "
+                "(declared with `strict_kind`). "
                 "These subtrees are type-isolated: quantities inside cannot be added or compared to those "
                 "outside their subgraph without explicit conversion.\n"
             )

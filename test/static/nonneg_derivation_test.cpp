@@ -143,6 +143,22 @@ static_assert(!can_mark_non_negative<quantity<si::ampere, std::complex<double>>>
 static_assert(!can_mark_non_negative<quantity<si::metre, utility::cartesian_vector<double>>>);
 static_assert(!can_mark_non_negative<std::complex<double>>);
 #endif
+// a quantity specification that is never a real scalar has no sign either, whatever the
+// representation; a kind may be a real scalar, so it is marked
+static_assert(can_mark_non_negative<quantity<isq::length[m], double>>);
+static_assert(!can_mark_non_negative<quantity<isq::velocity[m / s], double>>);
+
+template<auto QS>
+concept can_mark_spec_non_negative = requires { non_negative(QS); };
+static_assert(can_mark_spec_non_negative<isq::length>);
+static_assert(can_mark_spec_non_negative<isq::length / isq::duration>);
+static_assert(can_mark_spec_non_negative<kind_of<isq::length>>);
+static_assert(can_mark_spec_non_negative<dimensionless>);
+static_assert(!can_mark_spec_non_negative<isq::velocity>);
+static_assert(!can_mark_spec_non_negative<isq::displacement / isq::duration>);
+static_assert(!can_mark_spec_non_negative<isq::electric_current_phasor>);
+static_assert(!can_mark_spec_non_negative<isq::velocity * kind_of<isq::time>>);
+static_assert(can_mark_spec_non_negative<isq::speed * kind_of<isq::time>>);
 
 // the sign of the named result follows its equation
 static_assert(is_non_negative(isq::kinetic_energy));
@@ -173,7 +189,7 @@ static_assert(!is_non_negative(natural::force));
 
 // The sign helpers build a reference as the reference operators do. `Smpl / Hz` is not a unit of
 // `sample_count / sampling_rate`, while `512 * Smpl / sampling_rate(48 kHz)` is a valid quantity.
-QUANTITY_SPEC(sample_count, dimensionless, subkind);
+QUANTITY_SPEC(sample_count, dimensionless, strict_kind);
 QUANTITY_SPEC(sample_duration, isq::period_duration);
 QUANTITY_SPEC(sampling_rate, isq::frequency, sample_count / sample_duration);
 inline constexpr struct sample final : named_unit<"Smpl", one, kind_of<sample_count>> {
