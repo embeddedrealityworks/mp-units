@@ -10,10 +10,16 @@ flowchart LR
     isq_energy["<b><a href="../../systems/isq/#energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::energy</a></b><br><i>(<a href="../../systems/isq/#mass" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">mass</a> * pow<2>(<a href="../../systems/isq/#length" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">length</a>) / pow<2>(<a href="../../systems/isq/#time" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">time</a>))</i>"]
     isq_Fermi_energy["<b><a href="../../systems/isq/#Fermi_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::Fermi_energy</a></b>"]
     isq_energy --- isq_Fermi_energy
+    isq_Hartree_energy["<b><a href="../../systems/isq/#Hartree_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::Hartree_energy</a></b><br><i>(pow<2>(<a href="../../systems/isq/#elementary_charge" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">elementary_charge</a>) / (<a href="../../systems/isq/#electric_constant" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">electric_constant</a> * <a href="../../systems/isq/#Bohr_radius" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">Bohr_radius</a>))</i>"]
+    isq_energy --- isq_Hartree_energy
     isq_active_energy["<b><a href="../../systems/isq/#active_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::active_energy</a></b><br><i>(<a href="../../systems/isq/#instantaneous_power" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">instantaneous_power</a> * <a href="../../systems/isq/#time" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">time</a>)</i>"]
     isq_energy --- isq_active_energy
     isq_electron_affinity["<b><a href="../../systems/isq/#electron_affinity" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::electron_affinity</a></b>"]
     isq_energy --- isq_electron_affinity
+    isq_energy_imparted["<b><a href="../../systems/isq/#energy_imparted" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::energy_imparted</a></b>"]
+    isq_energy --- isq_energy_imparted
+    isq_mean_energy_imparted["<b><a href="../../systems/isq/#mean_energy_imparted" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::mean_energy_imparted</a></b>"]
+    isq_energy_imparted --- isq_mean_energy_imparted
     isq_exchange_integral["<b><a href="../../systems/isq/#exchange_integral" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::exchange_integral</a></b>"]
     isq_energy --- isq_exchange_integral
     isq_gap_energy["<b><a href="../../systems/isq/#gap_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::gap_energy</a></b>"]
@@ -40,14 +46,22 @@ flowchart LR
     isq_mechanical_work --- isq_mechanical_energy
     isq_kinetic_energy["<b><a href="../../systems/isq/#kinetic_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::kinetic_energy</a></b><br><i>(<a href="../../systems/isq/#mass" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">mass</a> * pow<2>(<a href="../../systems/isq/#speed" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">speed</a>))</i>"]
     isq_mechanical_energy --- isq_kinetic_energy
+    isq_resonance_energy["<b><a href="../../systems/isq/#resonance_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::resonance_energy</a></b>"]
+    isq_kinetic_energy --- isq_resonance_energy
     isq_potential_energy["<b><a href="../../systems/isq/#potential_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::potential_energy</a></b>"]
     isq_mechanical_energy --- isq_potential_energy
     isq_photon_energy["<b><a href="../../systems/isq/#photon_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::photon_energy</a></b>"]
     isq_energy --- isq_photon_energy
     isq_radiant_energy["<b><a href="../../systems/isq/#radiant_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::radiant_energy</a></b>"]
     isq_energy --- isq_radiant_energy
+    isq_reaction_energy["<b><a href="../../systems/isq/#reaction_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::reaction_energy</a></b>"]
+    isq_energy --- isq_reaction_energy
+    isq_rest_energy["<b><a href="../../systems/isq/#rest_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::rest_energy</a></b><br><i>(<a href="../../systems/isq/#mass" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">mass</a> * pow<2>(<a href="../../systems/isq/#speed_of_light_in_vacuum" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">speed_of_light_in_vacuum</a>))</i>"]
+    isq_energy --- isq_rest_energy
     isq_signal_energy_per_binary_digit["<b><a href="../../systems/isq/#signal_energy_per_binary_digit" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::signal_energy_per_binary_digit</a></b><br><i>(<a href="../../systems/isq/#carrier_power" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">carrier_power</a> * <a href="../../systems/isq/#period_of_binary_digits" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">period_of_binary_digits</a>)</i>"]
     isq_energy --- isq_signal_energy_per_binary_digit
+    isq_sound_energy["<b><a href="../../systems/isq/#sound_energy" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::sound_energy</a></b><br><i>(<a href="../../systems/isq/#sound_energy_density" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">sound_energy_density</a> * <a href="../../systems/isq/#volume" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">volume</a>)</i>"]
+    isq_energy --- isq_sound_energy
     isq_work_function["<b><a href="../../systems/isq/#work_function" style="color: var(--md-mermaid-label-fg-color); text-decoration: none;">isq::work_function</a></b>"]
     isq_energy --- isq_work_function
 ```

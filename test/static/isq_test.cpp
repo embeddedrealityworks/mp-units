@@ -424,6 +424,19 @@ static_assert(verify(isq::mass_attenuation_coefficient, scalar, non_negative, m2
 static_assert(verify(isq::mass_absorption_coefficient, scalar, non_negative, m2 / kg));
 static_assert(verify(isq::molar_absorption_coefficient, scalar, non_negative, m2 / mol));
 
+// acoustics
+static_assert(verify(isq::static_pressure, scalar, Pa, N / m2, kg / m / s2));
+static_assert(verify(isq::sound_pressure, scalar, Pa, N / m2, kg / m / s2));
+static_assert(verify(isq::sound_particle_displacement, vector, m));
+static_assert(verify(isq::sound_particle_velocity, vector, m / s));
+static_assert(verify(isq::sound_particle_acceleration, vector, m / s2));
+static_assert(verify(isq::volume_velocity, scalar, m3 / s));
+static_assert(verify(isq::sound_energy_density, scalar, non_negative, J / m3, kg / m / s2));
+static_assert(verify(isq::sound_energy, scalar, non_negative, J, kg* m2 / s2));
+static_assert(verify(isq::sound_intensity, vector, W / m2, kg / s3));
+static_assert(verify(isq::sound_exposure, scalar, non_negative, square(Pa) * s, square(kg) / m2 / s3));
+static_assert(verify(isq::reverberation_time, scalar, non_negative, s));
+
 // physical chemistry
 static_assert(verify(isq::catalytic_activity, scalar, non_negative, kat, mol / s));
 
@@ -434,6 +447,33 @@ static_assert(verify(isq::ionizing_radiation_quality_factor, scalar, non_negativ
 static_assert(verify(isq::dose_equivalent, scalar, non_negative, Sv, J / kg, m2 / s2));
 static_assert(verify(isq::specific_energy_imparted, scalar, non_negative, Gy, J / kg, m2 / s2));
 static_assert(verify(isq::kerma, scalar, non_negative, Gy, J / kg, m2 / s2));
+static_assert(verify(isq::rest_mass, scalar, non_negative, kg));
+static_assert(verify(isq::proper_mass, scalar, non_negative, kg));
+static_assert(verify(isq::rest_energy, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::Bohr_radius, scalar, non_negative, m));
+static_assert(verify(isq::Rydberg_constant, scalar, non_negative, one / m));
+static_assert(verify(isq::Hartree_energy, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::nuclear_radius, scalar, non_negative, m));
+static_assert(verify(isq::electron_radius, scalar, non_negative, m));
+static_assert(verify(isq::Compton_wavelength, scalar, non_negative, m));
+static_assert(verify(isq::mass_excess, scalar, kg));
+static_assert(verify(isq::mass_defect, scalar, non_negative, kg));
+static_assert(verify(isq::reaction_energy, scalar, J, kg* m2 / s2));
+static_assert(verify(isq::resonance_energy, scalar, non_negative, J, kg* m2 / s2));
+static_assert(verify(isq::cross_section, scalar, non_negative, m2));
+static_assert(verify(isq::total_cross_section, scalar, non_negative, m2));
+static_assert(verify(isq::direction_distribution_of_cross_section, scalar, non_negative, m2 / sr));
+static_assert(verify(isq::energy_distribution_of_cross_section, scalar, non_negative, m2 / J, s2 / kg));
+static_assert(verify(isq::direction_and_energy_distribution_of_cross_section, scalar, non_negative, m2 / (sr * J),
+                     s2 / (sr * kg)));
+
+static_assert(verify(isq::energy_imparted, scalar, J, kg* m2 / s2));
+static_assert(verify(isq::mean_energy_imparted, scalar, J, kg* m2 / s2));
+static_assert(verify(isq::dose_equivalent_rate, scalar, non_negative, Sv / s, J / (kg * s), m2 / s3));
+static_assert(verify(isq::absorbed_dose_rate, scalar, non_negative, Gy / s, J / (kg * s), m2 / s3));
+static_assert(verify(isq::kerma_rate, scalar, non_negative, Gy / s, J / (kg * s), m2 / s3));
+static_assert(verify(isq::ionizing_radiation_exposure, scalar, non_negative, C / kg, A* s / kg));
+static_assert(verify(isq::ionizing_radiation_exposure_rate, scalar, non_negative, C / (kg * s), A / kg));
 
 // information science and technology
 static_assert(verify(isq::traffic_intensity, scalar, non_negative, E));
@@ -552,6 +592,16 @@ static_assert(get_kind(isq::absorptance) == get_kind(isq::reflectance));
 static_assert(get_kind(isq::reflectance) == get_kind(isq::transmittance));
 static_assert(requires { isq::absorptance(0.3 * one) + isq::reflectance(0.2 * one); });
 
+// acoustics hierarchy relations
+static_assert(utility::implicitly_convertible(isq::static_pressure, isq::pressure));
+static_assert(utility::implicitly_convertible(isq::sound_pressure, isq::pressure));
+static_assert(get_kind(isq::sound_pressure) == get_kind(isq::static_pressure));
+
+template<typename First, typename Second>
+concept can_add_quantities = requires(First first, Second second) { first + second; };
+
+static_assert(can_add_quantities<decltype(isq::static_pressure(1. * Pa)), decltype(isq::sound_pressure(1. * Pa))>);
+
 // ISO 80000-1 calls mutually comparable quantities quantities of the same kind. ISO 80000-10 equates
 // the mean specific energy imparted in a small domain with the absorbed dose (item 10-81.1), and a
 // kerma is compared with the absorbed dose it produces, so both are of the kind of absorbed dose. A
@@ -567,6 +617,39 @@ template<template<auto, typename> typename Q>
 concept kerma_adds_to_dose_equivalent =
   requires { Q<isq::kerma[Gy], double>(1. * Gy) + Q<isq::dose_equivalent[Sv], double>(1. * Sv); };
 static_assert(!kerma_adds_to_dose_equivalent<quantity>);
+
+static_assert(utility::implicitly_convertible(isq::mass, isq::rest_mass));
+static_assert(utility::implicitly_convertible(isq::mass * pow<2>(isq::speed_of_light_in_vacuum), isq::rest_energy));
+static_assert(utility::implicitly_convertible(pow<2>(isq::elementary_charge) /
+                                                (isq::electric_constant * isq::Bohr_radius),
+                                              isq::Hartree_energy));
+static_assert(get_kind(isq::mass_excess) == get_kind(isq::mass));
+static_assert(utility::implicitly_convertible(isq::mass_excess, isq::mass));
+
+// a cross section has the dimension of an area, but it is an effective target area for a nuclear
+// reaction (ISO 80000-10, item 10-38.1), so it is a strict kind and does not mix with plain area;
+// a total cross section sums partial cross sections and stays in the same kind
+static_assert(get_kind(isq::cross_section) != get_kind(isq::area));
+static_assert(!utility::implicitly_convertible(isq::cross_section, isq::area));
+static_assert(!utility::implicitly_convertible(isq::area, isq::cross_section));
+static_assert(utility::explicitly_convertible(isq::cross_section, isq::area));
+template<template<auto, typename> typename Q>
+concept cross_section_adds_to_area =
+  requires(Q<isq::cross_section[m2], double> lhs, Q<isq::area[m2], double> rhs) { lhs + rhs; };
+static_assert(!cross_section_adds_to_area<quantity>);
+static_assert(get_kind(isq::total_cross_section) == get_kind(isq::cross_section));
+static_assert(utility::implicitly_convertible(isq::total_cross_section, isq::cross_section));
+static_assert(requires { isq::total_cross_section(1. * m2) + isq::cross_section(1. * m2); });
+static_assert(get_kind(isq::kerma_rate) == get_kind(isq::absorbed_dose_rate));
+static_assert(get_kind(isq::kerma_rate) != get_kind(isq::dose_equivalent_rate));
+static_assert(isq::kerma_rate(1. * Gy / s) == isq::absorbed_dose_rate(1. * Gy / s));
+static_assert(requires { isq::kerma_rate(1. * Gy / s) + isq::absorbed_dose_rate(1. * Gy / s); });
+static_assert(utility::implicitly_convertible(isq::kerma_rate, isq::absorbed_dose_rate));
+template<template<auto, typename> typename Q>
+concept kerma_rate_adds_to_dose_equivalent_rate = requires {
+  Q<isq::kerma_rate[Gy / s], double>(1. * Gy / s) + Q<isq::dose_equivalent_rate[Sv / s], double>(1. * Sv / s);
+};
+static_assert(!kerma_rate_adds_to_dose_equivalent_rate<quantity>);
 
 // a photon number counts photons, so it does not mix with plain ratios (as `isq::storage_capacity`)
 static_assert(get_kind(isq::photon_number) != get_kind(isq::absorptance));
@@ -589,6 +672,11 @@ static_assert(utility::explicitly_convertible(isq::photon_number, isq::number_of
 static_assert(utility::implicitly_convertible(isq::radiant_energy_density, isq::energy_density));
 static_assert(utility::implicitly_convertible(isq::electromagnetic_energy_density, isq::energy_density));
 static_assert(detail::find_common_quantity_spec(isq::radiant_energy_density, isq::electromagnetic_energy_density) ==
+              isq::energy_density);
+static_assert(utility::implicitly_convertible(isq::sound_energy_density, isq::energy_density));
+static_assert(detail::find_common_quantity_spec(isq::radiant_energy_density, isq::sound_energy_density) ==
+              isq::energy_density);
+static_assert(detail::find_common_quantity_spec(isq::electromagnetic_energy_density, isq::sound_energy_density) ==
               isq::energy_density);
 
 // condensed matter physics hierarchy relations
@@ -791,6 +879,33 @@ static_assert(
 // velocity has one.
 static_assert(!utility::implicitly_convertible(isq::torque * isq::angular_velocity, isq::power));
 static_assert(utility::explicitly_convertible(isq::torque * isq::angular_velocity, isq::power));
+
+// so does the work of a torque, W = τ·θ. Torque and energy are of one dimension and of different
+// trees, but the angle left beside them relates them, so the conversion isn't refused. Without the
+// angle the two stay apart.
+static_assert(!utility::implicitly_convertible(isq::torque * isq::angular_measure, isq::energy));
+static_assert(utility::explicitly_convertible(isq::torque * isq::angular_measure, isq::energy));
+static_assert(utility::explicitly_convertible(isq::torque * isq::angular_measure, isq::mechanical_work));
+static_assert(utility::explicitly_convertible(isq::torque * isq::rotational_displacement, isq::mechanical_work));
+static_assert(utility::explicitly_convertible(isq::energy, isq::torque* isq::angular_measure));
+static_assert(utility::explicitly_convertible(isq::torque * isq::angular_measure / isq::duration,
+                                              isq::energy / isq::duration));
+static_assert(utility::explicitly_convertible(isq::torque * isq::angular_measure / isq::duration, isq::power));
+static_assert(utility::explicitly_convertible(isq::force * isq::radius * isq::angular_measure, isq::energy));
+static_assert(utility::explicitly_convertible(isq::energy / isq::angular_measure, isq::torque));
+static_assert(!utility::castable(isq::torque, isq::energy));
+static_assert(!utility::castable(isq::torque * dimensionless, isq::energy));
+static_assert(!utility::castable(isq::torque * isq::storage_capacity, isq::energy));
+static_assert(quantity<isq::mechanical_work[J]>(isq::torque(3. * N * m) * isq::angular_measure(2. * rad))
+                .numerical_value_in(J) == 6.);
+
+// a domain quantity defined as the work of a torque; the angle in its equation makes it a quantity
+// that reaches its parent only explicitly
+QUANTITY_SPEC(rotational_work, isq::mechanical_work, isq::torque* isq::angular_measure);
+static_assert(utility::implicitly_convertible(isq::torque * isq::angular_measure, rotational_work));
+static_assert(!utility::implicitly_convertible(rotational_work, isq::mechanical_work));
+static_assert(utility::explicitly_convertible(rotational_work, isq::mechanical_work));
+static_assert(rotational_work(isq::torque(3. * N * m) * isq::angular_measure(2. * rad)).numerical_value_in(J) == 6.);
 
 // a factor common to both sides doesn't change how they relate
 static_assert(!utility::implicitly_convertible(isq::phase_coefficient * isq::mass,

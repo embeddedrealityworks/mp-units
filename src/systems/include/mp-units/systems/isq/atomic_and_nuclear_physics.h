@@ -23,6 +23,10 @@
 #pragma once
 
 #include <mp-units/bits/module_macros.h>
+#include <mp-units/systems/isq/electromagnetism.h>
+#include <mp-units/systems/isq/mechanics.h>
+#include <mp-units/systems/isq/shared_quantities.h>
+#include <mp-units/systems/isq/space_and_time.h>
 
 // IWYU pragma: begin_exports
 #include <mp-units/systems/isq/si_quantities.h>
@@ -35,11 +39,42 @@
 MP_UNITS_EXPORT
 namespace mp_units::isq {
 
-// ionizing radiation (ISO 80000-10:2019, items 10-81.2 and 10-86.1)
-// TODO ISO 80000-10 defines specific energy imparted as `energy_imparted / mass`, and the recipe
-// awaits `energy_imparted` (item 10-80.1). Kerma is defined from the mean sum of the initial kinetic
-// energies of the liberated charged particles, which ISO 80000-10 doesn't list as a quantity of its own
-QUANTITY_SPEC(specific_energy_imparted, absorbed_dose);
-QUANTITY_SPEC(kerma, absorbed_dose);
+// rest mass and atomic and nuclear scales (ISO 80000-10:2019, items 10-2 to 10-21.2)
+// ISO 80000-4 has no relativistic mass, so the mass of a particle at rest is its mass
+inline constexpr auto rest_mass = mass;  // 10-2
+inline constexpr auto proper_mass = mass;
+QUANTITY_SPEC(rest_energy, energy, mass* pow<2>(speed_of_light_in_vacuum), non_negative);  // 10-3
+QUANTITY_SPEC(Bohr_radius, radius);                                                        // 10-6
+QUANTITY_SPEC(Rydberg_constant, repetency);                                                // 10-7
+QUANTITY_SPEC(Hartree_energy, energy, pow<2>(elementary_charge) / (electric_constant * Bohr_radius),
+              non_negative);            // 10-8
+QUANTITY_SPEC(nuclear_radius, radius);  // 10-19.1
+QUANTITY_SPEC(electron_radius, radius, pow<2>(elementary_charge) / (electric_constant * rest_energy),
+              non_negative);                          // 10-19.2
+QUANTITY_SPEC(Compton_wavelength, wavelength);        // 10-20
+QUANTITY_SPEC(mass_excess, mass, possibly_negative);  // 10-21.1
+QUANTITY_SPEC(mass_defect, mass);                     // 10-21.2
 
+// reaction energy and cross sections (ISO 80000-10:2019, items 10-37.1 to 10-41)
+QUANTITY_SPEC(reaction_energy, energy);                                                         // 10-37.1
+QUANTITY_SPEC(resonance_energy, kinetic_energy);                                                // 10-37.2
+QUANTITY_SPEC(cross_section, area, strict_kind);                                                // 10-38.1
+QUANTITY_SPEC(total_cross_section, cross_section);                                              // 10-38.2
+QUANTITY_SPEC(direction_distribution_of_cross_section, cross_section / solid_angular_measure);  // 10-39
+QUANTITY_SPEC(energy_distribution_of_cross_section, cross_section / energy, non_negative);      // 10-40
+QUANTITY_SPEC(direction_and_energy_distribution_of_cross_section, cross_section / (solid_angular_measure * energy),
+              non_negative);  // 10-41
+
+// ionizing radiation (ISO 80000-10:2019, items 10-80.1 to 10-89)
+// Kerma is defined from the mean sum of the initial kinetic energies of the liberated
+// charged particles, which ISO 80000-10 doesn't list as a quantity of its own
+QUANTITY_SPEC(energy_imparted, energy);                                                        // 10-80.1
+QUANTITY_SPEC(mean_energy_imparted, energy_imparted);                                          // 10-80.2
+QUANTITY_SPEC(specific_energy_imparted, absorbed_dose, energy_imparted / mass, non_negative);  // 10-81.2
+QUANTITY_SPEC(dose_equivalent_rate, dose_equivalent / time);                                   // 10-83.2
+QUANTITY_SPEC(absorbed_dose_rate, absorbed_dose / time);                                       // 10-84
+QUANTITY_SPEC(kerma, absorbed_dose);                                                           // 10-86.1
+QUANTITY_SPEC(kerma_rate, absorbed_dose_rate, kerma / time);                                   // 10-86.2
+QUANTITY_SPEC(ionizing_radiation_exposure, electric_charge / mass, non_negative);              // 10-88
+QUANTITY_SPEC(ionizing_radiation_exposure_rate, ionizing_radiation_exposure / time);           // 10-89
 }  // namespace mp_units::isq
