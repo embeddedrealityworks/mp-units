@@ -70,7 +70,7 @@ constexpr quantity<si::kilogram / square(si::metre)> surface_mass_density(quanti
 
 int main()
 {
-  constexpr Unit auto cm2 = cm * cm;
+  constexpr Unit auto cm2 = square(cm);
   quantity mass = 350. * g;         // e.g., snow load on a small roof patch
   quantity area = 5000. * cm2;      // 0.5 square meters
   quantity res = surface_mass_density(mass, area);
@@ -99,7 +99,7 @@ int main()
 
     int main()
     {
-      constexpr Unit auto cm2 = cm * cm;
+      constexpr Unit auto cm2 = square(cm);
       quantity mass = 350. * g;         // e.g., snow load on a small roof patch
       quantity area = 5000. * cm2;      // 0.5 square meters
       auto res = surface_mass_density(mass, area);
@@ -136,8 +136,8 @@ int main()
 
     - **Documents the return type**: Tells users what kind of quantity to expect without
       revealing specific units or representation type
-    - **Verifies the calculation**: Checks that `mass / area` produces a valid surface mass
-      density
+    - **Verifies the calculation**: Checks that `mass / area` produces a valid _surface mass
+      density_
     - **Prevents errors**: If you accidentally write `mass * area`, it won't compile
     - **Better than naked `auto`**: Plain `auto` forces users to read the entire function
       body to understand what's returned

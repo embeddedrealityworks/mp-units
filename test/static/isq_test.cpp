@@ -167,12 +167,12 @@ static_assert(verify(isq::static_friction_factor, scalar, non_negative, one));
 static_assert(verify(isq::coefficient_of_static_friction, scalar, non_negative, one));
 static_assert(verify(isq::kinetic_friction_factor, scalar, non_negative, one));
 static_assert(verify(isq::dynamic_friction_factor, scalar, non_negative, one));
-static_assert(verify(isq::rolling_resistance_factor, scalar, one));
+static_assert(verify(isq::rolling_resistance_factor, scalar, non_negative, one));
 static_assert(verify(isq::drag_coefficient, scalar, non_negative, one));
 static_assert(verify(isq::drag_factor, scalar, non_negative, one));
 static_assert(verify(isq::dynamic_viscosity, scalar, Pa* s, kg / m / s));
 static_assert(verify(isq::kinematic_viscosity, scalar, m2 / s));
-static_assert(verify(isq::surface_tension, scalar, N / m, kg / s2));
+static_assert(verify(isq::surface_tension, scalar, non_negative, N / m, kg / s2));
 static_assert(verify(isq::power, scalar, W, N* m / s, kg* m2 / s3));
 static_assert(verify(isq::potential_energy, scalar, J, kg* m2 / s2));
 static_assert(verify(isq::kinetic_energy, scalar, non_negative, J, kg* m2 / s2));
@@ -458,6 +458,22 @@ static_assert(verify(isq::electron_radius, scalar, non_negative, m));
 static_assert(verify(isq::Compton_wavelength, scalar, non_negative, m));
 static_assert(verify(isq::mass_excess, scalar, kg));
 static_assert(verify(isq::mass_defect, scalar, non_negative, kg));
+static_assert(verify(isq::decay_constant, scalar, non_negative, one / s));
+static_assert(verify(isq::disintegration_constant, scalar, non_negative, one / s));
+static_assert(verify(isq::mean_duration_of_life, scalar, non_negative, s));
+static_assert(verify(isq::mean_life_time, scalar, non_negative, s));
+static_assert(verify(isq::level_width, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::specific_activity, scalar, non_negative, Bq / kg, one / (s * kg)));
+static_assert(verify(isq::massic_activity, scalar, non_negative, Bq / kg, one / (s * kg)));
+static_assert(verify(isq::activity_density, scalar, non_negative, Bq / m3, one / (s * m3)));
+static_assert(verify(isq::volumic_activity, scalar, non_negative, Bq / m3, one / (s * m3)));
+static_assert(verify(isq::activity_concentration, scalar, non_negative, Bq / m3, one / (s * m3)));
+static_assert(verify(isq::surface_activity_density, scalar, non_negative, Bq / m2, one / (s * m2)));
+static_assert(verify(isq::half_life, scalar, non_negative, s));
+static_assert(verify(isq::alpha_disintegration_energy, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::maximum_beta_particle_energy, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::beta_disintegration_energy, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::internal_conversion_factor, scalar, non_negative, one));
 static_assert(verify(isq::reaction_energy, scalar, J, kg* m2 / s2));
 static_assert(verify(isq::resonance_energy, scalar, non_negative, J, kg* m2 / s2));
 static_assert(verify(isq::cross_section, scalar, non_negative, m2));
@@ -576,6 +592,14 @@ static_assert(verify(isq::superconductor_energy_gap, scalar, non_negative, J));
 static_assert(verify(isq::London_penetration_depth, scalar, non_negative, m));
 static_assert(verify(isq::coherence_length, scalar, non_negative, m));
 
+// electromagnetism hierarchy relations
+// U_i = –dΨ_p/dt, or –dΦ/dt along a closed path (IEC 80000-6, item 6-11.4)
+static_assert(utility::explicitly_convertible(isq::protoflux / isq::time, isq::induced_voltage));
+static_assert(utility::explicitly_convertible(isq::magnetic_flux / isq::time, isq::induced_voltage));
+// H = –grad V_m (IEC 80000-6, item 6-37.1)
+static_assert(utility::implicitly_convertible(isq::magnetic_field_strength * isq::position_vector,
+                                              isq::magnetic_potential));
+
 // light and radiation hierarchy relations
 // attenuation is caused by absorption and scattering (ISO 80000-7, items 7-35 and 7-36), so an
 // absorption coefficient is a part of the corresponding attenuation coefficient and the two add
@@ -625,6 +649,18 @@ static_assert(utility::implicitly_convertible(pow<2>(isq::elementary_charge) /
                                               isq::Hartree_energy));
 static_assert(get_kind(isq::mass_excess) == get_kind(isq::mass));
 static_assert(utility::implicitly_convertible(isq::mass_excess, isq::mass));
+
+// a decay constant shares the unit 1/s with an activity and a frequency, but an activity is a decay
+// constant times a number of nuclei, so the decay constant is a root of its own and mixes with neither
+static_assert(get_kind(isq::decay_constant) != get_kind(isq::activity));
+static_assert(get_kind(isq::decay_constant) != get_kind(isq::frequency));
+static_assert(!utility::implicitly_convertible(isq::decay_constant, isq::activity));
+static_assert(!utility::implicitly_convertible(isq::activity, isq::decay_constant));
+static_assert(!utility::implicitly_convertible(isq::decay_constant, isq::frequency));
+static_assert(!utility::implicitly_convertible(isq::frequency, isq::decay_constant));
+static_assert(!UnitOf<struct si::becquerel, isq::decay_constant>);
+static_assert(utility::implicitly_convertible(inverse(isq::decay_constant), isq::mean_duration_of_life));
+static_assert(utility::implicitly_convertible(isq::activity / isq::mass, isq::specific_activity));
 
 // a cross section has the dimension of an area, but it is an effective target area for a nuclear
 // reaction (ISO 80000-10, item 10-38.1), so it is a strict kind and does not mix with plain area;

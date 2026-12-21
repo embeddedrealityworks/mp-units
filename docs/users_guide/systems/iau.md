@@ -165,13 +165,13 @@ std::println("1 parsec = {::N[.4e]}", distance.in(km));
 
     The astronomical unit is also available in the SI system through
     [`si::astronomical_unit`][mp_units::si::astronomical_unit] with symbol `au`. The IAU
-    system uses `using si::astronomical_unit;` to make it available as
+    system uses `using non_si::astronomical_unit;` to make it available as
     `iau::astronomical_unit` while avoiding symbol collisions.
 
 ## Measured Constants
 
 While nominal values are exact by definition, some physical constants must be measured.
-IAU 2015 Resolution B3 fixes the nominal mass *parameters* exactly and leaves the mass
+IAU 2015 Resolution B3 fixes the nominal mass *parameters* exactly and leaves the _mass_
 itself to follow from the current best estimate of G, so [`iau`][mp_units::iau] does not
 define G at all. It imports it from the [CODATA system](codata.md), which means the value
 tracks whichever adjustment is current there:
@@ -273,14 +273,14 @@ To avoid ambiguity when importing multiple `unit_symbols` namespaces, the IAU sy
 
 ```cpp
 // In iau namespace:
-using si::astronomical_unit;
+using non_si::astronomical_unit;
 
 // In iau::unit_symbols namespace:
-using si::unit_symbols::au;
+using non_si::unit_symbols::au;
 ```
 
-This ensures `au` always refers to the SI astronomical unit while making it accessible
-through the IAU system.
+This ensures `au` always refers to the one astronomical unit that `si` and `non_si` provide,
+while making it accessible through the IAU system.
 
 ## Practical Examples
 

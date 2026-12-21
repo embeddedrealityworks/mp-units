@@ -114,9 +114,9 @@ int main()
                    .power{212'000 * hp}};
 
   // HMS King George V, using units from the foot-pound-second system
-  auto kgv = Ship{.length{745.1 * ft},
+  auto kgv = Ship{.length{745. * ft + 1. * in},
                   .draft{33. * ft + 7.5 * in},
-                  .beam{103.2 * ft + 2.5 * in},
+                  .beam{103. * ft + 2.5 * in},
                   .speed{28.3 * kt},
                   .mass{42'245 * imperial::long_ton},
                   .mainGuns{14 * in},
@@ -124,9 +124,9 @@ int main()
                   .shellSpeed{2483. * ft / s},
                   .power{110'000 * hp}};
 
-  print_details("KMS Bismarck, defined in appropriate units from the SI system", bismarck);
+  print_details("KMS Bismarck, defined in appropriate units from the metric system", bismarck);
   std::cout << "\n\n";
-  print_details("USS Iowa, defined in appropriate units foot-pound-second system", iowa);
+  print_details("USS Iowa, defined in appropriate units from the foot-pound-second system", iowa);
   std::cout << "\n\n";
-  print_details("HMS King George V, defined in appropriate units foot-pound-second system", kgv);
+  print_details("HMS King George V, defined in appropriate units from the foot-pound-second system", kgv);
 }

@@ -767,10 +767,12 @@ struct absolute_point_origin : detail::point_origin_interface {
  * from an origin 0.5 m above its bounded ancestor, or an `int` kilometre point 1500 m above it, is
  * rejected. If the representation type is floating-point, the offset may round.
  *
- * The bounds of an origin that states its own have to fit within those of the nearest bounded
- * origin above it, translated into its frame. This is checked at compile time:
+ * The bounds of an origin that states its own have to fit within those of every bounded origin
+ * above it, translated into the frame of that origin by the offset that converts a point. This is
+ * checked at compile time:
  *
- * - If that ancestor has a lower or an upper bound, the origin has to declare that bound too.
+ * - If the nearest bounded origin above it has a lower or an upper bound, the origin has to
+ *   declare that bound too.
  * - The bounds are compared by value and by exclusivity. Where the ancestor excludes an end and
  *   the origin includes it, the end of the origin has to lie strictly inside the range of the
  *   ancestor. An origin whose nearest bounded ancestor uses @ref wrap_to_range ends strictly below
@@ -778,14 +780,15 @@ struct absolute_point_origin : detail::point_origin_interface {
  * - A user-defined checking policy is compared by its `min` and `max` as well, and its predicate
  *   is not consulted.
  *
- * A value inside the bounds of an origin lies between the `min` and `max` of every bounded
- * origin above it, up to rounding. Each floating-point offset in the chain rounds, so a
- * value at the edge of the range can end up outside the range of an ancestor by the rounding of
- * the offsets, which can exceed one ulp of the bound of that ancestor. Defining the origin or
- * naming a point type in a declaration doesn't run the check. It runs when the point type is
- * completed (by a variable of it, `sizeof`, or a trait such as `std::is_trivially_copyable`) or
- * when the bounds of the origin are first used, for example when a point is constructed from a
- * quantity, in arithmetic, in `quantity_point::is_within_bounds`, or in `quantity_point::min()`.
+ * The check adds the offset to each bound as converting a point does, so a point of the quantity
+ * type of a bound, at that bound, converted to a point of a bounded origin above it, is accepted by
+ * the bounds of that origin. A point with another representation type or unit rounds differently, so at the
+ * edge of the range it can still end up outside the range of an ancestor by the rounding of the
+ * offsets. Defining the origin or naming a point type in a declaration doesn't run the check. It
+ * runs when the point type is completed (by a variable of it, `sizeof`, or a trait such as
+ * `std::is_trivially_copyable`) or when the bounds of the origin are first used, for example when
+ * a point is constructed from a quantity, in arithmetic, in `quantity_point::is_within_bounds`, or
+ * in `quantity_point::min()`.
  *
  * @tparam QP the point that the origin lies at
  * @tparam Args an optional bounds policy
@@ -955,24 +958,15 @@ template<detail::PointOrigin PO>
 }
 
 // True iff PO carries a bounds policy of its own (a _bounds_ member that is not unspecified).
-// Unlike has_quantity_bounds_v, it runs no nesting check.
+// Unlike has_quantity_bounds_v, it runs no nesting check. The character of the quantity isn't
+// consulted: bounds need an ordered quantity type, which bounds_orderable requires of the point.
 template<detail::PointOrigin PO>
 [[nodiscard]] consteval bool has_own_bounds(PO)
 {
-  // Clang 16 rejects (and Clang 17 crashes on) the nested consteval calls inside the `if constexpr`
-  // condition. A `constexpr` local avoids both.
-  constexpr detail::character_mask mask = get_quantity_spec(PO{})._character_;
-  // A quantity kind admits every character, so asking for a real scalar only would drop the bounds of
-  // its origin.
-  if constexpr (detail::admits(mask.order, quantity_tensor_order::scalar) &&
-                detail::admits(mask.field, quantity_field::real)) {
-    if constexpr (requires { PO::_bounds_; })
-      return utility::specified<decltype(PO::_bounds_)>;
-    else
-      return false;
-  } else {
+  if constexpr (requires { PO::_bounds_; })
+    return utility::specified<decltype(PO::_bounds_)>;
+  else
     return false;
-  }
 }
 
 // True iff an origin above PO (PO itself excluded) carries bounds of its own.
@@ -997,19 +991,6 @@ template<detail::PointOrigin PO>
     return parent_po;
   else
     return nearest_bounded_ancestor(parent_po);
-}
-
-// The cumulative offset from PO's frame to the frame of nearest_bounded_ancestor(PO).
-// Only valid when has_bounded_ancestor(PO) is true.
-template<detail::PointOrigin PO>
-[[nodiscard]] consteval auto offset_to_bounded_ancestor(PO)
-{
-  constexpr auto parent_po = PO::_quantity_point_.point_origin;
-  constexpr auto off = offset_from_parent(PO{});
-  if constexpr (has_own_bounds(parent_po))
-    return off;
-  else
-    return off + offset_to_bounded_ancestor(parent_po);
 }
 
 // True iff the bounds policy excludes its min (max) from the range, i.e. stores it as an
@@ -1044,15 +1025,64 @@ template<Quantity Offset, typename B>
     return Offset::quantity_spec(bound_value(bound));
 }
 
+// True iff the lower (upper) bound of PO, translated into the frame of its bounded ancestor A by the
+// offset that converts a point of PO into a point of A, lies within the bounds of A. Bounds are
+// compared with their exclusivity: an excluded bound of A needs an included bound of PO strictly
+// inside it. True when A or PO has no such bound.
+template<detail::PointOrigin PO, detail::PointOrigin A>
+[[nodiscard]] consteval bool lower_bound_nests_in(PO, A)
+{
+  if constexpr (requires { A::_bounds_.min; } && requires { PO::_bounds_.min; }) {
+    constexpr auto offset = PO{} - A{};
+    const auto translated = bound_value_for<decltype(offset)>(PO::_bounds_.min) + offset;
+    const auto bound = bound_value_for<decltype(offset)>(A::_bounds_.min);
+    if constexpr (excludes_min(A::_bounds_) && !excludes_min(PO::_bounds_))
+      return translated > bound;
+    else
+      return translated >= bound;
+  } else
+    return true;
+}
+
+template<detail::PointOrigin PO, detail::PointOrigin A>
+[[nodiscard]] consteval bool upper_bound_nests_in(PO, A)
+{
+  if constexpr (requires { A::_bounds_.max; } && requires { PO::_bounds_.max; }) {
+    constexpr auto offset = PO{} - A{};
+    const auto translated = bound_value_for<decltype(offset)>(PO::_bounds_.max) + offset;
+    const auto bound = bound_value_for<decltype(offset)>(A::_bounds_.max);
+    if constexpr (excludes_max(A::_bounds_) && !excludes_max(PO::_bounds_))
+      return translated < bound;
+    else
+      return translated <= bound;
+  } else
+    return true;
+}
+
+// Checks the bounds of PO against those of its bounded ancestor A and of every bounded origin above A
+template<detail::PointOrigin PO, detail::PointOrigin A>
+[[nodiscard]] consteval bool bounds_nest_in(PO, A)
+{
+  static_assert(lower_bound_nests_in(PO{}, A{}),
+                "relative origin lower bound violates the bounds of an origin above it");
+  static_assert(upper_bound_nests_in(PO{}, A{}),
+                "relative origin upper bound violates the bounds of an origin above it");
+  if constexpr (has_bounded_ancestor(A{}))
+    return bounds_nest_in(PO{}, nearest_bounded_ancestor(A{}));
+  else
+    return true;
+}
+
 // Cached boolean with the value of has_own_bounds(PO{}), whose instantiation also runs the nesting
 // check. When PO is a relative_point_origin with a bounded ancestor, the lambda validates at compile
-// time that PO's range nests within the range of its nearest bounded ancestor. A value inside PO's
-// bounds then lies between the min and max of every origin above it, up to rounding of
-// floating-point offsets. A side bounded in the
-// ancestor must be bounded in PO as well. Bounds are compared with their exclusivity: an excluded
-// ancestor bound needs an included bound of PO strictly inside it. The variable is instantiated when
-// PO's bounds are first used, and the compiler caches it, so the static_asserts fire once per origin
-// rather than at each enforce_bounds call.
+// time that PO's range nests within the range of every bounded origin above it. A side bounded in the
+// nearest bounded ancestor must be bounded in PO as well. Each range is compared in the frame of the
+// ancestor, translated by the offset that converts a point, so that a point at a bound of PO
+// converted to an ancestor is accepted by that ancestor's bounds. Comparing with the nearest
+// bounded ancestor alone would not do: its range nests in the one above up to the rounding of the
+// offsets, so the rounding would add up over the chain. The variable is instantiated when PO's bounds
+// are first used, and the compiler caches it, so the static_asserts fire once per origin rather than
+// at each enforce_bounds call.
 template<detail::PointOrigin PO>
 constexpr bool has_quantity_bounds_v = [] {
   if constexpr (has_own_bounds(PO{})) {
@@ -1063,37 +1093,14 @@ constexpr bool has_quantity_bounds_v = [] {
       constexpr auto ancestor_po = nearest_bounded_ancestor(PO{});
       using ancestor_po_t = MP_UNITS_NONCONST_TYPE(ancestor_po);
       static_assert(has_quantity_bounds_v<ancestor_po_t>);  // validates the rest of the chain
-      constexpr auto offset = offset_to_bounded_ancestor(PO{});
-      // Each side is compared by its bounds. Where the ancestor excludes its bound and PO includes
-      // its own, PO's bound has to lie strictly inside.
-      if constexpr (requires { ancestor_po_t::_bounds_.min; }) {
-        if constexpr (!requires { PO::_bounds_.min; })
-          static_assert(
-            requires { PO::_bounds_.min; },
-            "relative origin must have a lower bound because an origin above it has one");
-        else if constexpr (excludes_min(ancestor_po_t::_bounds_) && !excludes_min(PO::_bounds_))
-          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.min) + offset >
-                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.min),
-                        "relative origin lower bound violates the bounds of an origin above it");
-        else
-          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.min) + offset >=
-                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.min),
-                        "relative origin lower bound violates the bounds of an origin above it");
-      }
-      if constexpr (requires { ancestor_po_t::_bounds_.max; }) {
-        if constexpr (!requires { PO::_bounds_.max; })
-          static_assert(
-            requires { PO::_bounds_.max; },
-            "relative origin must have an upper bound because an origin above it has one");
-        else if constexpr (excludes_max(ancestor_po_t::_bounds_) && !excludes_max(PO::_bounds_))
-          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.max) + offset <
-                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.max),
-                        "relative origin upper bound violates the bounds of an origin above it");
-        else
-          static_assert(bound_value_for<decltype(offset)>(PO::_bounds_.max) + offset <=
-                          bound_value_for<decltype(offset)>(ancestor_po_t::_bounds_.max),
-                        "relative origin upper bound violates the bounds of an origin above it");
-      }
+      if constexpr (requires { ancestor_po_t::_bounds_.min; })
+        static_assert(
+          requires { PO::_bounds_.min; }, "relative origin must have a lower bound because an origin above it has one");
+      if constexpr (requires { ancestor_po_t::_bounds_.max; })
+        static_assert(
+          requires { PO::_bounds_.max; },
+          "relative origin must have an upper bound because an origin above it has one");
+      static_assert(bounds_nest_in(PO{}, ancestor_po));
     }
     return true;
   } else {
@@ -1485,6 +1492,111 @@ consteval auto measured_from_natural_origin_message()
 template<auto R, auto PO>
 concept MeasuredFromNaturalOrigin MP_UNITS_EXPLAIN(measured_from_natural_origin_message) = PO ==
                                                                                            default_point_origin(R);
+
+// The default point origin of a unit `ToU` for a point of reference `R`
+template<auto R, auto ToU>
+constexpr PointOrigin auto default_point_origin_in = default_point_origin(make_reference(get_quantity_spec(R), ToU));
+
+// The origin of `qp.in(ToU)` for a point of reference `R` measured from the origin `PO`. A point measured from
+// the default origin of its unit moves to the default origin of the new unit, whether that unit names an
+// origin (`deg_C`) or has the natural one (`si::volt`). A point measured from any other origin keeps it, and so
+// does a point whose absolute origin the new unit's default origin doesn't share.
+template<auto R, auto PO, auto ToU>
+[[nodiscard]] consteval PointOrigin auto in_target_origin()
+{
+  if constexpr ((PO == default_point_origin(R)) && (default_point_origin_in<R, ToU> != PO) &&
+                same_absolute_point_origins(default_point_origin_in<R, ToU>, PO))
+    return default_point_origin_in<R, ToU>;
+  else
+    return PO;
+}
+
+template<auto R, auto PO, auto ToU>
+concept ReanchoringConversion = (in_target_origin<R, PO, ToU>() != PO);
+
+template<auto R, auto PO, auto U>
+consteval auto unit_origin_related_message()
+{
+  return explain_text<"the origin '{}' of unit '{}' is unrelated to the origin '{}' of the point">(
+    pretty_name(default_point_origin_in<R, U>), pretty_name(U), pretty_name(PO));
+}
+
+// A point at the default origin of its unit converts to a unit that names its own origin only when both origins
+// share an absolute origin
+template<auto R, auto PO, auto ToU>
+concept UnitOriginReachable MP_UNITS_EXPLAIN(unit_origin_related_message) =
+  !((PO == default_point_origin(R)) && requires { ToU._point_origin_; }) ||
+  same_absolute_point_origins(default_point_origin_in<R, ToU>, PO);
+
+// The offset that `qp.in(ToU)` adds to a point it moves from `From` to `To`. An integral offset that is a whole
+// number of `ToU` is expressed in `ToU`, so that a point measured from the origin `point<mV>(-10'000)` converts
+// to volts without a rounding policy. A point of a floating-point `Rep` needs no rounding policy, so it adds the
+// offset as it is.
+template<auto From, auto To, auto ToU, typename Rep>
+[[nodiscard]] consteval Quantity auto reanchoring_offset()
+{
+  constexpr Quantity auto offset = From - subtracted_origin<From>(To);
+  constexpr auto value = offset.numerical_value_in(offset.unit);
+  if constexpr (treat_as_floating_point<Rep> || !std::integral<decltype(value)>)
+    return offset;
+  else if constexpr (value == 0 || !std::in_range<std::intmax_t>(value) ||
+                     std::cmp_equal(value, std::numeric_limits<std::intmax_t>::min()))
+    return offset;
+  else {
+    constexpr UnitMagnitude auto value_in_to_u = mag<detail::abs(static_cast<std::intmax_t>(value))> *
+                                                 mp_units::detail::get_canonical_unit(offset.unit).mag /
+                                                 mp_units::detail::get_canonical_unit(ToU).mag;
+    if constexpr (is_integral(value_in_to_u))
+      return offset.in(ToU, truncated);
+    else
+      return offset;
+  }
+}
+
+// `qp.in(ToU)` is available for a point of type `quantity_point<R, PO, Rep>` unless the point moves to a new
+// origin whose offset can't be added to it, or the unit's own origin is unrelated to the point
+template<auto R, auto PO, typename Rep, auto ToU>
+concept ConvertibleOrigin =
+  Unit<MP_UNITS_NTTP_HACK(decltype(ToU))> && UnitOriginReachable<R, PO, ToU> &&
+  (!ReanchoringConversion<R, PO, ToU> ||
+   OriginOffsetAddableTo<quantity<R, Rep>, PO, subtracted_origin<PO>(in_target_origin<R, PO, ToU>())>);
+
+// The quantity that a conversion of a point to `ToU` converts: the point's delta from the new origin when the
+// point moves to it, the point's own delta otherwise. The conversion of the point is available when the
+// conversion of this quantity is, so an integral `point<deg_C>(20).in(K)` needs a rounding policy, as 20 °C is
+// 293.15 K.
+template<auto R, auto PO, typename Rep, auto ToU>
+  requires ConvertibleOrigin<R, PO, Rep, ToU>
+[[nodiscard]] consteval auto conversion_source_identity()
+{
+  if constexpr (ReanchoringConversion<R, PO, ToU>)
+    return std::type_identity<decltype(std::declval<const quantity<R, Rep>&>() +
+                                       reanchoring_offset<PO, in_target_origin<R, PO, ToU>(), ToU, Rep>())>{};
+  else
+    return std::type_identity<quantity<R, Rep>>{};
+}
+
+template<auto R, auto PO, typename Rep, auto ToU>
+using conversion_source = typename decltype(conversion_source_identity<R, PO, Rep, ToU>())::type;
+
+template<auto R, auto PO>
+consteval auto measured_from_unit_origin_message()
+{
+  return explain_text<"'numerical_value_in' needs a point measured from the default origin of its unit, not from '{}'">(
+    pretty_name(PO));
+}
+
+template<auto R, auto PO>
+concept MeasuredFromUnitOrigin MP_UNITS_EXPLAIN(measured_from_unit_origin_message) = PO == default_point_origin(R);
+
+template<auto R, auto PO, auto U>
+concept UnitOriginRelated MP_UNITS_EXPLAIN(unit_origin_related_message) =
+  same_absolute_point_origins(default_point_origin_in<R, U>, PO);
+
+// `qp.in(U)` measures the point from the default origin of `U`, which `numerical_value_in(U)` reads the value from
+template<auto R, auto PO, auto U>
+concept ReadableInUnit =
+  Unit<MP_UNITS_NTTP_HACK(decltype(U))> && MeasuredFromUnitOrigin<R, PO> && UnitOriginRelated<R, PO, U>;
 
 // Hidden-friend interface for `quantity_point`. Provides heterogeneous binary and comparison
 // operators between any two `quantity_point<R1, PO1, Rep1>` and `quantity_point<R2, PO2, Rep2>`
@@ -1982,8 +2094,8 @@ public:
    * bounds of its own, the policy of its nearest bounded ancestor, with `q` translated into that
    * ancestor's frame. Origins further up are not tested, and construction does not apply their
    * policies either. The compile-time nesting check places the enforced bounds within theirs, up to
-   * rounding of floating-point offsets. No point is constructed, so a rejected value neither calls the
-   * representation's violation handler nor violates a precondition.
+   * the rounding described in @ref relative_point_origin. No point is constructed, so a rejected value neither calls
+   * the representation's violation handler nor violates a precondition.
    *
    * The conversion to `quantity_type` comes first, as in the constructor, so an integral narrowing
    * conversion happens before the test. The representation type does that conversion and the
@@ -2304,15 +2416,16 @@ public:
   // numerical representation, so their value must be requested from an explicit origin via
   // `delta_from(origin).numerical_value_in(U)`.
   template<UnitOf<quantity_spec> U>
-    requires(PO == default_point_origin(R)) && detail::ImplicitScaling<unit, U{}, rep>
+    requires detail::ReadableInUnit<R, PO, U{}> && detail::ConvertibleOrigin<R, PO, Rep, U{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, U{}>& q) { q.in(U{}); }
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U) const
   {
     return in(U{}).delta_from_zero().numerical_value_in(U{});
   }
 
   template<UnitOf<quantity_spec> U, detail::RoundingPolicy Policy>
-    requires(PO == default_point_origin(R)) && detail::UnitChangeCastable<unit, U{}, rep> &&
-            detail::ValidRoundingPolicyFor<Policy, rep, rep>
+    requires detail::ReadableInUnit<R, PO, U{}> && detail::ConvertibleOrigin<R, PO, Rep, U{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, U{}>& q, Policy policy) { q.in(U{}, policy); }
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U, Policy policy) const
   {
     return in(U{}, policy).delta_from_zero().numerical_value_in(U{});
@@ -2321,23 +2434,26 @@ public:
   // Not `noexcept`, unlike the overloads above: converting to `ToRep` may throw, as a checked
   // representation does on overflow.
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> U>
-    requires(PO == default_point_origin(R)) && detail::RepConstructibleFrom<ToRep, rep> &&
-            detail::ImplicitUnitChange<unit, rep, U{}, ToRep>
+    requires detail::ReadableInUnit<R, PO, U{}> && detail::ConvertibleOrigin<R, PO, Rep, U{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, U{}>& q) { q.template in<ToRep>(U{}); }
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U) const
   {
     return in<ToRep>(U{}).delta_from_zero().numerical_value_in(U{});
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> U, detail::RoundingPolicy Policy>
-    requires(PO == default_point_origin(R)) && std::constructible_from<ToRep, rep> &&
-            detail::UnitChangeCastable<unit, U{}, ToRep> && detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
+    requires detail::ReadableInUnit<R, PO, U{}> && detail::ConvertibleOrigin<R, PO, Rep, U{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, U{}>& q, Policy policy) {
+               q.template in<ToRep>(U{}, policy);
+             }
   [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto numerical_value_in(U, Policy policy) const
   {
     return in<ToRep>(U{}, policy).delta_from_zero().numerical_value_in(U{});
   }
 
   template<UnitOf<quantity_spec> U>
-    requires(PO == default_point_origin(R)) && detail::UnitChangeCastable<unit, U{}, rep>
+    requires detail::ReadableInUnit<R, PO, U{}> && detail::ConvertibleOrigin<R, PO, Rep, U{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, U{}>& q) { q.in(U{}, truncated); }
   [[deprecated(
     "2.6.0: use `numerical_value_in(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr RepresentationOf<quantity_spec> auto force_numerical_value_in(U) const
@@ -2349,9 +2465,11 @@ private:
   template<UnitOf<quantity_spec> ToU, std::invocable<quantity_type> ConvertFn>
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in_impl(ToU, ConvertFn convert) const
   {
-    if constexpr (requires { ToU{}._point_origin_; } && (PO == default_point_origin(R))) {
-      constexpr auto new_po = ToU{}._point_origin_;
-      return ::mp_units::quantity_point{convert(delta_from(new_po)), new_po};
+    if constexpr (detail::ReanchoringConversion<R, PO, ToU{}>) {
+      return ::mp_units::quantity_point{
+        convert(quantity_ref_from(point_origin) +
+                detail::reanchoring_offset<PO, detail::in_target_origin<R, PO, ToU{}>(), ToU{}, Rep>()),
+        detail::in_target_origin<R, PO, ToU{}>()};
     } else {
       return ::mp_units::quantity_point{convert(quantity_ref_from(point_origin)), point_origin};
     }
@@ -2360,7 +2478,8 @@ private:
 public:
   // unit conversions
   template<UnitOf<quantity_spec> ToU>
-    requires detail::ImplicitScaling<unit, ToU{}, rep>
+    requires detail::ConvertibleOrigin<R, PO, Rep, ToU{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, ToU{}>& q) { q.in(ToU{}); }
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU) const
   {
     return in_impl(ToU{}, [](const auto& q) { return q.in(ToU{}); });
@@ -2374,14 +2493,16 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU>
-    requires detail::RepConstructibleFrom<ToRep, rep> && detail::ImplicitUnitChange<unit, rep, ToU{}, ToRep>
+    requires detail::ConvertibleOrigin<R, PO, Rep, ToU{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, ToU{}>& q) { q.template in<ToRep>(ToU{}); }
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU) const
   {
     return in_impl(ToU{}, [](const auto& q) { return q.template in<ToRep>(ToU{}); });
   }
 
   template<UnitOf<quantity_spec> ToU, detail::RoundingPolicy Policy>
-    requires detail::UnitChangeCastable<unit, ToU{}, rep> && detail::ValidRoundingPolicyFor<Policy, rep, rep>
+    requires detail::ConvertibleOrigin<R, PO, Rep, ToU{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, ToU{}>& q, Policy policy) { q.in(ToU{}, policy); }
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU, Policy policy) const
   {
     return in_impl(ToU{}, [policy](const auto& q) { return q.in(ToU{}, policy); });
@@ -2395,15 +2516,18 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU, detail::RoundingPolicy Policy>
-    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, ToU{}, ToRep> &&
-             detail::ValidRoundingPolicyFor<Policy, rep, ToRep>
+    requires detail::ConvertibleOrigin<R, PO, Rep, ToU{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, ToU{}>& q, Policy policy) {
+               q.template in<ToRep>(ToU{}, policy);
+             }
   [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto in(ToU, Policy policy) const
   {
     return in_impl(ToU{}, [policy](const auto& q) { return q.template in<ToRep>(ToU{}, policy); });
   }
 
   template<UnitOf<quantity_spec> ToU>
-    requires detail::UnitChangeCastable<unit, ToU{}, rep>
+    requires detail::ConvertibleOrigin<R, PO, Rep, ToU{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, ToU{}>& q) { q.in(ToU{}, truncated); }
   [[deprecated(
     "2.6.0: use `in(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto force_in(ToU) const
@@ -2420,7 +2544,8 @@ public:
   }
 
   template<RepresentationOf<quantity_spec> ToRep, UnitOf<quantity_spec> ToU>
-    requires std::constructible_from<ToRep, rep> && detail::UnitChangeCastable<unit, ToU{}, rep>
+    requires detail::ConvertibleOrigin<R, PO, Rep, ToU{}> &&
+             requires(const detail::conversion_source<R, PO, Rep, ToU{}>& q) { q.template in<ToRep>(ToU{}, truncated); }
   [[deprecated(
     "2.6.0: use `in<Rep>(unit, policy)` with a rounding policy (e.g. `truncated`) "
     "instead")]] [[nodiscard]] constexpr QuantityPointOf<quantity_spec> auto force_in(ToU) const
@@ -2715,11 +2840,11 @@ public:
 template<auto R, auto PO, typename Rep, typename Char>
   requires(PO == default_point_origin(R))
 struct MP_UNITS_STD_FMT::formatter<mp_units::quantity_point<R, PO, Rep>, Char> :
-    MP_UNITS_STD_FMT::formatter<typename mp_units::quantity_point<R, PO, Rep>::quantity_type> {
+    MP_UNITS_STD_FMT::formatter<typename mp_units::quantity_point<R, PO, Rep>::quantity_type, Char> {
   template<typename FormatContext>
   auto format(const mp_units::quantity_point<R, PO, Rep>& qp, FormatContext& ctx) const -> decltype(ctx.out())
   {
-    return MP_UNITS_STD_FMT::formatter<typename mp_units::quantity_point<R, PO, Rep>::quantity_type>::format(
+    return MP_UNITS_STD_FMT::formatter<typename mp_units::quantity_point<R, PO, Rep>::quantity_type, Char>::format(
       qp.delta_from_zero(), ctx);
   }
 };
