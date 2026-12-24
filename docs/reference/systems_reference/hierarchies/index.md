@@ -7,7 +7,7 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 
 ## Dimension: 1
 
-- [`dimensionless`](dimensionless.md) (89 quantities)
+- [`dimensionless`](dimensionless.md) (97 quantities)
 
 ## Dimension: A
 
@@ -31,7 +31,7 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 ## Dimension: L
 
 - [`hep::length`](length_hep.md) (16 quantities)
-- [`isq::length`](length_isq.md) (32 quantities)
+- [`isq::length`](length_isq.md) (33 quantities)
 
 ## Dimension: M
 
@@ -49,7 +49,7 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 ## Dimension: T
 
 - [`hep::duration`](duration_hep.md) (7 quantities)
-- [`isq::duration`](duration_isq.md) (10 quantities)
+- [`isq::duration`](duration_isq.md) (11 quantities)
 
 ## Dimension: Θ
 
@@ -104,7 +104,7 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 
 ## Dimension: IL²
 
-- [`isq::magnetic_moment`](magnetic_moment.md) (1 quantity)
+- [`isq::magnetic_moment`](magnetic_moment.md) (3 quantities)
 
 ## Dimension: L²M
 
@@ -137,12 +137,12 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 - [`hep::decay_constant`](decay_constant_hep.md) (1 quantity)
 - [`hep::frequency`](frequency_hep.md) (1 quantity)
 - [`isq::activity`](activity_isq.md) (1 quantity)
-- [`isq::angular_frequency`](angular_frequency_isq.md) (2 quantities)
+- [`isq::angular_frequency`](angular_frequency_isq.md) (5 quantities)
 - [`isq::angular_velocity`](angular_velocity_isq.md) (1 quantity)
 - [`isq::call_intensity`](call_intensity.md) (2 quantities)
 - [`isq::damping_coefficient`](damping_coefficient.md) (1 quantity)
 - [`isq::decay_constant`](decay_constant_isq.md) (1 quantity)
-- [`isq::frequency`](frequency_isq.md) (2 quantities)
+- [`isq::frequency`](frequency_isq.md) (3 quantities)
 - [`isq::modulation_rate`](modulation_rate.md) (1 quantity)
 - [`isq::photon_flux`](photon_flux.md) (1 quantity)
 - [`isq::photon_intensity`](photon_intensity_isq.md) (1 quantity)
@@ -297,6 +297,7 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 
 ## Dimension: ITM⁻¹
 
+- [`isq::gyromagnetic_ratio`](gyromagnetic_ratio.md) (2 quantities)
 - [`isq::ionizing_radiation_exposure`](ionizing_radiation_exposure.md) (1 quantity)
 
 ## Dimension: JTL⁻²
@@ -380,14 +381,14 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 
 - [`isq::complex_power`](complex_power.md) (3 quantities)
 - [`isq::heat_flow_rate`](heat_flow_rate.md) (1 quantity)
-- [`isq::power`](power_isq.md) (7 quantities)
+- [`isq::power`](power_isq.md) (8 quantities)
 - [`isq::radiant_intensity`](radiant_intensity_isq.md) (1 quantity)
 - [`isq::reactive_power`](reactive_power.md) (1 quantity)
 
 ## Dimension: L²MT⁻¹
 
 - [`isq::action`](action.md) (1 quantity)
-- [`isq::angular_momentum`](angular_momentum_isq.md) (2 quantities)
+- [`isq::angular_momentum`](angular_momentum_isq.md) (4 quantities)
 
 ## Dimension: L²Mα⁻²
 
@@ -443,6 +444,7 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 
 ## Dimension: ML⁻²T⁻¹
 
+- [`isq::characteristic_impedance_of_a_medium`](characteristic_impedance_of_a_medium.md) (1 quantity)
 - [`isq::mass_flow`](mass_flow.md) (1 quantity)
 
 ## Dimension: ML⁻¹T⁻²
@@ -460,6 +462,10 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 ## Dimension: ML⁻¹T⁻¹
 
 - [`isq::dynamic_viscosity`](dynamic_viscosity.md) (1 quantity)
+
+## Dimension: ML⁻⁴T⁻¹
+
+- [`isq::acoustic_impedance`](acoustic_impedance.md) (1 quantity)
 
 ## Dimension: MΘ⁻¹T⁻³
 
@@ -621,4 +627,4 @@ This section contains all quantity hierarchy trees across all systems, grouped b
 
 - [`isq::Lorenz_coefficient`](Lorenz_coefficient.md) (1 quantity)
 
-**Total hierarchies:** 214
+**Total hierarchies:** 217

@@ -434,6 +434,9 @@ static_assert(verify(isq::volume_velocity, scalar, m3 / s));
 static_assert(verify(isq::sound_energy_density, scalar, non_negative, J / m3, kg / m / s2));
 static_assert(verify(isq::sound_energy, scalar, non_negative, J, kg* m2 / s2));
 static_assert(verify(isq::sound_intensity, vector, W / m2, kg / s3));
+static_assert(verify(isq::sound_power, scalar, W, kg* m2 / s3));
+static_assert(verify(isq::characteristic_impedance_of_a_medium, scalar, non_negative, Pa* s / m, kg / (m2 * s)));
+static_assert(verify(isq::acoustic_impedance, scalar, non_negative, Pa* s / m3, kg / (m4 * s)));
 static_assert(verify(isq::sound_exposure, scalar, non_negative, square(Pa) * s, square(kg) / m2 / s3));
 static_assert(verify(isq::reverberation_time, scalar, non_negative, s));
 
@@ -453,6 +456,22 @@ static_assert(verify(isq::rest_energy, scalar, non_negative, J, eV, kg* m2 / s2)
 static_assert(verify(isq::Bohr_radius, scalar, non_negative, m));
 static_assert(verify(isq::Rydberg_constant, scalar, non_negative, one / m));
 static_assert(verify(isq::Hartree_energy, scalar, non_negative, J, eV, kg* m2 / s2));
+static_assert(verify(isq::Bohr_magneton, scalar, non_negative, m2* A));
+static_assert(verify(isq::nuclear_magneton, scalar, non_negative, m2* A));
+static_assert(verify(isq::spin, vector, kg* m2 / s));
+static_assert(verify(isq::total_angular_momentum, vector, kg* m2 / s));
+static_assert(verify(isq::gyromagnetic_ratio, scalar, A* s / kg));
+static_assert(verify(isq::magnetogyric_ratio, scalar, A* s / kg));
+static_assert(verify(isq::gyromagnetic_coefficient, scalar, A* s / kg));
+static_assert(verify(isq::gyromagnetic_ratio_of_the_electron, scalar, A* s / kg));
+static_assert(verify(isq::magnetogyric_ratio_of_the_electron, scalar, A* s / kg));
+static_assert(verify(isq::gyromagnetic_coefficient_of_the_electron, scalar, A* s / kg));
+static_assert(verify(isq::Larmor_angular_frequency, scalar, non_negative, rad / s));
+static_assert(verify(isq::Larmor_frequency, scalar, non_negative, Hz));
+static_assert(verify(isq::nuclear_precession_angular_frequency, scalar, rad / s));
+static_assert(verify(isq::cyclotron_angular_frequency, scalar, rad / s));
+static_assert(verify(isq::gyroradius, scalar, non_negative, m));
+static_assert(verify(isq::Larmor_radius, scalar, non_negative, m));
 static_assert(verify(isq::nuclear_radius, scalar, non_negative, m));
 static_assert(verify(isq::electron_radius, scalar, non_negative, m));
 static_assert(verify(isq::Compton_wavelength, scalar, non_negative, m));
@@ -482,6 +501,15 @@ static_assert(verify(isq::direction_distribution_of_cross_section, scalar, non_n
 static_assert(verify(isq::energy_distribution_of_cross_section, scalar, non_negative, m2 / J, s2 / kg));
 static_assert(verify(isq::direction_and_energy_distribution_of_cross_section, scalar, non_negative, m2 / (sr * J),
                      s2 / (sr * kg)));
+static_assert(verify(isq::resonance_escape_probability, scalar, non_negative, one));
+static_assert(verify(isq::neutron_yield_per_fission, scalar, non_negative, one));
+static_assert(verify(isq::neutron_yield_per_absorption, scalar, non_negative, one));
+static_assert(verify(isq::fast_fission_factor, scalar, non_negative, one));
+static_assert(verify(isq::thermal_utilization_factor, scalar, non_negative, one));
+static_assert(verify(isq::non_leakage_probability, scalar, non_negative, one));
+static_assert(verify(isq::multiplication_factor, scalar, non_negative, one));
+static_assert(verify(isq::infinite_multiplication_factor, scalar, non_negative, one));
+static_assert(verify(isq::reactor_time_constant, scalar, non_negative, s));
 
 static_assert(verify(isq::energy_imparted, scalar, J, kg* m2 / s2));
 static_assert(verify(isq::mean_energy_imparted, scalar, J, kg* m2 / s2));
@@ -625,6 +653,13 @@ template<typename First, typename Second>
 concept can_add_quantities = requires(First first, Second second) { first + second; };
 
 static_assert(can_add_quantities<decltype(isq::static_pressure(1. * Pa)), decltype(isq::sound_pressure(1. * Pa))>);
+static_assert(utility::implicitly_convertible(isq::sound_intensity * isq::area, isq::sound_power));
+static_assert(utility::implicitly_convertible(isq::sound_power, isq::power));
+static_assert(utility::implicitly_convertible(isq::sound_pressure / isq::volume_velocity, isq::acoustic_impedance));
+static_assert(utility::explicitly_convertible(isq::mass_density * isq::speed,
+                                              isq::characteristic_impedance_of_a_medium));
+static_assert(!utility::implicitly_convertible(isq::mass_density * isq::speed,
+                                               isq::characteristic_impedance_of_a_medium));
 
 // ISO 80000-1 calls mutually comparable quantities quantities of the same kind. ISO 80000-10 equates
 // the mean specific energy imparted in a small domain with the absorbed dose (item 10-81.1), and a
@@ -647,6 +682,23 @@ static_assert(utility::implicitly_convertible(isq::mass * pow<2>(isq::speed_of_l
 static_assert(utility::implicitly_convertible(pow<2>(isq::elementary_charge) /
                                                 (isq::electric_constant * isq::Bohr_radius),
                                               isq::Hartree_energy));
+// a magneton is a magnitude of a magnetic moment, and spin and total angular momentum are both
+// angular momenta, but different ones
+static_assert(utility::implicitly_convertible(isq::Bohr_magneton, isq::magnetic_moment));
+static_assert(utility::implicitly_convertible(isq::nuclear_magneton, isq::magnetic_moment));
+static_assert(utility::implicitly_convertible(isq::spin, isq::angular_momentum));
+static_assert(utility::implicitly_convertible(isq::total_angular_momentum, isq::angular_momentum));
+static_assert(!utility::implicitly_convertible(isq::spin, isq::total_angular_momentum));
+static_assert(!utility::implicitly_convertible(isq::total_angular_momentum, isq::spin));
+// μ = γ J (ISO 80000-10 item 10-12.1), for a spin or for a total angular momentum
+static_assert(utility::implicitly_convertible(isq::magnetic_moment / isq::spin, isq::gyromagnetic_ratio));
+static_assert(utility::implicitly_convertible(isq::magnetic_moment / isq::total_angular_momentum,
+                                              isq::gyromagnetic_ratio));
+// ω_c = q B / m carries no phase angle, so it reaches an angular frequency only explicitly
+static_assert(utility::explicitly_convertible(isq::electric_charge * isq::magnetic_flux_density / isq::mass,
+                                              isq::cyclotron_angular_frequency));
+static_assert(!utility::implicitly_convertible(isq::electric_charge * isq::magnetic_flux_density / isq::mass,
+                                               isq::cyclotron_angular_frequency));
 static_assert(get_kind(isq::mass_excess) == get_kind(isq::mass));
 static_assert(utility::implicitly_convertible(isq::mass_excess, isq::mass));
 
@@ -686,6 +738,21 @@ concept kerma_rate_adds_to_dose_equivalent_rate = requires {
   Q<isq::kerma_rate[Gy / s], double>(1. * Gy / s) + Q<isq::dose_equivalent_rate[Sv / s], double>(1. * Sv / s);
 };
 static_assert(!kerma_rate_adds_to_dose_equivalent_rate<quantity>);
+
+// an infinite multiplication factor is the multiplication factor of an infinite medium. For a thermal
+// reactor only, it is the product of four factors (the four-factor formula), so the product needs a cast
+static_assert(get_kind(isq::infinite_multiplication_factor) == get_kind(isq::multiplication_factor));
+static_assert(utility::implicitly_convertible(isq::infinite_multiplication_factor, isq::multiplication_factor));
+static_assert(!utility::implicitly_convertible(isq::multiplication_factor, isq::infinite_multiplication_factor));
+inline constexpr auto four_factor_product = isq::neutron_yield_per_absorption * isq::fast_fission_factor *
+                                            isq::resonance_escape_probability * isq::thermal_utilization_factor;
+static_assert(utility::castable(four_factor_product, isq::infinite_multiplication_factor));
+static_assert(!utility::implicitly_convertible(four_factor_product, isq::infinite_multiplication_factor));
+
+// not every neutron absorbed in the fuel causes a fission, so the two neutron yields differ
+static_assert(!utility::implicitly_convertible(isq::neutron_yield_per_fission, isq::neutron_yield_per_absorption));
+
+static_assert(utility::implicitly_convertible(isq::reactor_time_constant, isq::time_constant));
 
 // a photon number counts photons, so it does not mix with plain ratios (as `isq::storage_capacity`)
 static_assert(get_kind(isq::photon_number) != get_kind(isq::absorptance));

@@ -8,6 +8,10 @@ This page documents the version history and changes for the **mp-units** library
 
 ### 2.6.0 <small>TBD</small> { id="2.6.0" }
 
+- fix: `cartesian_vector` and `cartesian_tensor` apply format specs to each element,
+  including `N[...]` when formatting a quantity
+- fix: ordering two `symbol_text` values doesn't warn under GCC's
+  `-Wzero-as-null-pointer-constant`
 - fix: an integral value converts explicitly by a factor with a huge denominator, such
   as from `h` to `J s` or from `m` to `Qm`, instead of failing with a hard error
 - fix: `isq::surface_tension` and `isq::rolling_resistance_factor` are non-negative, as
@@ -158,6 +162,8 @@ This page documents the version history and changes for the **mp-units** library
 - feat: typographic system extended
 - feat: `isq::number_of_entities` and `isq::energy_density` shared roots added
 - feat: `isq::specific_energy_imparted` and `isq::kerma` added
+- feat: ISO 80000-10 magnetons, spin, total angular momentum, gyromagnetic ratio,
+  Larmor and cyclotron angular frequencies, Larmor frequency, and gyroradius added
 - feat: `si/unit_symbols_essential.h`, `si/core.h`, and `si/prefix_utils.h` headers added
 - feat: missing unit symbols added where a unit and its symbol share an identifier
 - feat: `si2019` namespace made inline

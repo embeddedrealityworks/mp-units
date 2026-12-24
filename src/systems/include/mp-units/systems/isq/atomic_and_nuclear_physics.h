@@ -47,7 +47,27 @@ QUANTITY_SPEC(rest_energy, energy, mass* pow<2>(speed_of_light_in_vacuum), non_n
 QUANTITY_SPEC(Bohr_radius, radius);                                                        // 10-6
 QUANTITY_SPEC(Rydberg_constant, repetency);                                                // 10-7
 QUANTITY_SPEC(Hartree_energy, energy, pow<2>(elementary_charge) / (electric_constant * Bohr_radius),
-              non_negative);            // 10-8
+              non_negative);  // 10-8
+// item 10-9.1 (magnetic moment) is `magnetic_moment` of IEC 80000-6 item 6-23
+QUANTITY_SPEC(Bohr_magneton, magnetic_moment, quantity_tensor_order::scalar, non_negative);     // 10-9.2
+QUANTITY_SPEC(nuclear_magneton, magnetic_moment, quantity_tensor_order::scalar, non_negative);  // 10-9.3
+QUANTITY_SPEC(spin, angular_momentum);                                                          // 10-10
+QUANTITY_SPEC(total_angular_momentum, angular_momentum);                                        // 10-11
+QUANTITY_SPEC(gyromagnetic_ratio, magnetic_moment / angular_momentum,
+              quantity_tensor_order::scalar);  // 10-12.1
+inline constexpr auto magnetogyric_ratio = gyromagnetic_ratio;
+inline constexpr auto gyromagnetic_coefficient = gyromagnetic_ratio;
+QUANTITY_SPEC(gyromagnetic_ratio_of_the_electron, gyromagnetic_ratio);  // 10-12.2
+inline constexpr auto magnetogyric_ratio_of_the_electron = gyromagnetic_ratio_of_the_electron;
+inline constexpr auto gyromagnetic_coefficient_of_the_electron = gyromagnetic_ratio_of_the_electron;
+QUANTITY_SPEC(Larmor_angular_frequency, angular_frequency, non_negative);  // 10-15.1
+QUANTITY_SPEC(Larmor_frequency, frequency, Larmor_angular_frequency / phase_angle,
+              non_negative);                                             // 10-15.2
+QUANTITY_SPEC(nuclear_precession_angular_frequency, angular_frequency);  // 10-15.3
+QUANTITY_SPEC(cyclotron_angular_frequency, angular_frequency);           // 10-16
+QUANTITY_SPEC(gyroradius, radius, mass* speed / (electric_charge * magnetic_flux_density),
+              quantity_tensor_order::scalar, non_negative);  // 10-17
+inline constexpr auto Larmor_radius = gyroradius;
 QUANTITY_SPEC(nuclear_radius, radius);  // 10-19.1
 QUANTITY_SPEC(electron_radius, radius, pow<2>(elementary_charge) / (electric_constant * rest_energy),
               non_negative);                          // 10-19.2
@@ -82,6 +102,19 @@ QUANTITY_SPEC(direction_distribution_of_cross_section, cross_section / solid_ang
 QUANTITY_SPEC(energy_distribution_of_cross_section, cross_section / energy, non_negative);      // 10-40
 QUANTITY_SPEC(direction_and_energy_distribution_of_cross_section, cross_section / (solid_angular_measure * energy),
               non_negative);  // 10-41
+
+// neutron multiplication in a reactor (ISO 80000-10:2019, items 10-68 to 10-79)
+QUANTITY_SPEC(resonance_escape_probability, dimensionless, non_negative);  // 10-68
+QUANTITY_SPEC(neutron_yield_per_fission, dimensionless, non_negative);     // 10-74.1
+QUANTITY_SPEC(neutron_yield_per_absorption, dimensionless, non_negative);  // 10-74.2
+QUANTITY_SPEC(fast_fission_factor, dimensionless, non_negative);           // 10-75
+QUANTITY_SPEC(thermal_utilization_factor, dimensionless, non_negative);    // 10-76
+QUANTITY_SPEC(non_leakage_probability, dimensionless, non_negative);       // 10-77
+QUANTITY_SPEC(multiplication_factor, dimensionless, non_negative);         // 10-78.1
+// the four-factor formula (10-74.2, 10-75, 10-68, and 10-76) holds only for a thermal reactor, so it is
+// not a defining equation of the infinite multiplication factor
+QUANTITY_SPEC(infinite_multiplication_factor, multiplication_factor);  // 10-78.2
+QUANTITY_SPEC(reactor_time_constant, time_constant);                   // 10-79
 
 // ionizing radiation (ISO 80000-10:2019, items 10-80.1 to 10-89)
 // Kerma is defined from the mean sum of the initial kinetic energies of the liberated
