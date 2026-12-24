@@ -74,3 +74,6 @@ site/
 !/.claude/settings.json
 !/.claude/hooks/
 !/.claude/rules/
+
+#meson
+.meson-subproject-wrap-hash.txt
