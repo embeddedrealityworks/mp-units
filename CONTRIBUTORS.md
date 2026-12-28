@@ -73,6 +73,7 @@ intended.
 - **[fdischner](https://github.com/fdischner)**
 - **[FrancoisCarouge](https://github.com/FrancoisCarouge)**
 - **[Furox-Art](https://github.com/Furox-Art)**
+- **[gabrielfrdev](https://github.com/gabrielfrdev)**
 - **[go2sh](https://github.com/go2sh)**
 - **[HazardyKnusperkeks](https://github.com/HazardyKnusperkeks)**
 - **[hofbi](https://github.com/hofbi)**
@@ -99,6 +100,7 @@ intended.
 - **[pauloacmartinez](https://github.com/pauloacmartinez)**
 - **[Radnyx](https://github.com/Radnyx)**
 - **[RalphSteinhagen](https://github.com/RalphSteinhagen)**
+- **[ray-aqno](https://github.com/ray-aqno)**
 - **[rbrugo](https://github.com/rbrugo)**
 - **[reach2sayan](https://github.com/reach2sayan)**
 - **[reneparis](https://github.com/reneparis)**
@@ -108,13 +110,14 @@ intended.
 - **[surfingtheinanimatesenses](https://github.com/surfingtheinanimatesenses)**
 - **[TheCoconutChef](https://github.com/TheCoconutChef)**
 - **[tobylorenz](https://github.com/tobylorenz)**
+- **[Torch4084](https://github.com/Torch4084)**
 - **[Twon](https://github.com/Twon)**
 - **[uilianries](https://github.com/uilianries)**
 - **[Vaibhav9535](https://github.com/Vaibhav9535)**
 - **[yasamoka](https://github.com/yasamoka)**
 - **[yucoder14](https://github.com/yucoder14)**
 
-_64 people, last updated 2026-12-22._
+_67 people, last updated 2026-12-26._
 
 <!-- CONTRIBUTORS_END -->
 

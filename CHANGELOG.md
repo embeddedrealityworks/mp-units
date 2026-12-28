@@ -10,6 +10,8 @@ This page documents the version history and changes for the **mp-units** library
 
 - fix: `cartesian_vector` and `cartesian_tensor` apply format specs to each element,
   including `N[...]` when formatting a quantity
+- fix: text output of quantities and unit symbols doesn't warn under MSVC's C4365
+  (signed/unsigned mismatch)
 - fix: ordering two `symbol_text` values doesn't warn under GCC's
   `-Wzero-as-null-pointer-constant`
 - fix: an integral value converts explicitly by a factor with a huge denominator, such
@@ -164,6 +166,9 @@ This page documents the version history and changes for the **mp-units** library
 - feat: `isq::specific_energy_imparted` and `isq::kerma` added
 - feat: ISO 80000-10 magnetons, spin, total angular momentum, gyromagnetic ratio,
   Larmor and cyclotron angular frequencies, Larmor frequency, and gyroradius added
+- feat: ISO 80000-9 molar quantities, concentrations, fractions, and molality added
+- feat: ISO 80000-10 total linear and mass stopping powers, ranges, ionization, mobility,
+  and neutron migration areas and lengths added
 - feat: `si/unit_symbols_essential.h`, `si/core.h`, and `si/prefix_utils.h` headers added
 - feat: missing unit symbols added where a unit and its symbol share an identifier
 - feat: `si2019` namespace made inline
